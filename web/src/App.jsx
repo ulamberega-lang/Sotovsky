@@ -60,21 +60,36 @@ const GROUP = { new: 'פרויקטים חדשים', active: 'פרויקטים פ
 // ---------- login ----------
 function Login({ onLogin }) {
   const [u, setU] = useState(''), [p, setP] = useState(''), [err, setErr] = useState('')
+  const [setup, setSetup] = useState(null), [name, setName] = useState(''), [p2, setP2] = useState('')
+  useEffect(() => { api('/setup').then(setSetup).catch(() => setSetup({ needed: false })) }, [])
   const submit = async (e) => {
     e.preventDefault()
-    try { onLogin(await api('/login', { method: 'POST', body: { username: u, password: p } })) }
-    catch (ex) { setErr(ex.message) }
+    setErr('')
+    try {
+      if (setup?.needed) {
+        if (p !== p2) return setErr('הסיסמאות לא זהות')
+        onLogin(await api('/setup', { method: 'POST', body: { username: u, displayName: name, password: p } }))
+      } else onLogin(await api('/login', { method: 'POST', body: { username: u, password: p } }))
+    } catch (ex) { setErr(ex.message) }
   }
+  const first = setup?.needed
   return (
     <Container maxWidth="xs" sx={{ mt: 12 }}>
       <Paper sx={{ p: 4 }} component="form" onSubmit={submit}>
-        <Typography variant="h5" fontWeight={700} mb={3}>מעקב אבני דרך והגשות</Typography>
-        <Stack spacing={2}>
-          <TextField label="שם משתמש" value={u} onChange={(e) => setU(e.target.value)} autoFocus />
-          <TextField label="סיסמה" type="password" value={p} onChange={(e) => setP(e.target.value)} />
-          {err && <Alert severity="error">{err}</Alert>}
-          <Button type="submit" variant="contained" size="large">כניסה</Button>
-        </Stack>
+        <Typography variant="h5" fontWeight={700} mb={first ? 1 : 3}>מעקב אבני דרך והגשות</Typography>
+        {first && <Typography color="text.secondary" mb={3}>כניסה ראשונה: יוצרים את משתמש המנהל.</Typography>}
+        {first && !setup.ready ? (
+          <Alert severity="warning">לפני הכניסה הראשונה צריך להגדיר ב-Render את DATABASE_URL (כתובת מסד הנתונים מ-Neon).</Alert>
+        ) : (
+          <Stack spacing={2}>
+            {first && <TextField label="שם לתצוגה" value={name} onChange={(e) => setName(e.target.value)} />}
+            <TextField label="שם משתמש" value={u} onChange={(e) => setU(e.target.value)} autoFocus />
+            <TextField label="סיסמה" type="password" value={p} onChange={(e) => setP(e.target.value)} />
+            {first && <TextField label="סיסמה שוב" type="password" value={p2} onChange={(e) => setP2(e.target.value)} />}
+            {err && <Alert severity="error">{err}</Alert>}
+            <Button type="submit" variant="contained" size="large">{first ? 'יצירת מנהל וכניסה' : 'כניסה'}</Button>
+          </Stack>
+        )}
       </Paper>
     </Container>
   )

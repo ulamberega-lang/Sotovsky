@@ -74,6 +74,22 @@ app.post('/api/login', (req, res) => {
   setSession(res, u.username);
   res.json({ username: u.username, displayName: u.display_name, role: u.role });
 });
+// ---- First-run setup: when no users exist, the first visitor creates the admin. ----
+// Only once the database is kept in Postgres, so a restart cannot reopen it.
+const setupReady = () => !!process.env.DATABASE_URL || process.env.NODE_ENV !== 'production';
+const noUsers = () => db.prepare('SELECT COUNT(*) n FROM users').get().n === 0;
+app.get('/api/setup', (req, res) => res.json({ needed: noUsers(), ready: setupReady() }));
+app.post('/api/setup', (req, res) => {
+  if (!noUsers()) return res.status(403).json({ error: 'כבר קיים משתמש מנהל' });
+  if (!setupReady()) return res.status(400).json({ error: 'צריך קודם להגדיר DATABASE_URL ב-Render' });
+  const { username, displayName, password } = req.body || {};
+  const u = String(username || '').trim(), p = String(password || '');
+  if (!u || p.length < 4) return res.status(400).json({ error: 'צריך שם משתמש וסיסמה של 4 תווים לפחות' });
+  db.prepare('INSERT INTO users VALUES (?,?,?,?)').run(u, String(displayName || '').trim() || u, bcrypt.hashSync(p, 10), 'admin');
+  console.log(`Created admin user "${u}" from the setup screen`);
+  setSession(res, u);
+  res.json({ username: u, displayName: String(displayName || '').trim() || u, role: 'admin' });
+});
 app.post('/api/logout', (req, res) => { res.clearCookie('sid'); res.json({ ok: true }); });
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 

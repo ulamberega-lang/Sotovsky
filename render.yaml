@@ -15,9 +15,3 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
-      - key: ADMIN_USER
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_NAME
-        sync: false
