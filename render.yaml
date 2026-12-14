@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: niv-milestone-tracker
+    runtime: node
+    plan: starter
+    region: frankfurt
+    buildCommand: npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /var/data/data.sqlite
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
