@@ -30,7 +30,8 @@ const num = (v) => {
   const n = Number(String(v).replace(/[₪,\s]/g, ''));
   return Number.isFinite(n) ? n : null;
 };
-const pid = (v) => norm(v);
+// Project numbers look like 1214, 1035-1, 00001. Total/footer rows are skipped.
+const pid = (v) => { const s = norm(v); return /^\d[\w-]*$/.test(s) ? s : ''; };
 const isoDate = (v) => {
   if (!v) return null;
   if (v instanceof Date) return v.toISOString().slice(0, 10);

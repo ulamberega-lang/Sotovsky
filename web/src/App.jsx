@@ -46,7 +46,7 @@ const STATUS = {
   submitted: { label: 'הוגש', color: 'primary' },
 }
 const DECISION = { submit: 'להגיש', hold: 'לא להגיש', defer: 'לדחות' }
-const GROUP = { new: 'פרויקטים חדשים', active: 'פרויקטים פעילים', frozen: 'מוקפאים' }
+const GROUP = { new: 'פרויקטים חדשים', active: 'פרויקטים פעילים', frozen: 'מוקפאים ולא פעילים' }
 
 // ---------- login ----------
 function Login({ onLogin }) {
@@ -461,7 +461,7 @@ export default function App() {
       </AppBar>
       {import.meta.env.VITE_DEMO && (
         <Alert severity="info" sx={{ borderRadius: 0 }}>
-          גרסת תצוגה: נתוני השלבים מהדוח של 03/12, בלי שעות וחשבונות. אפשר לנסות החלטות, אבל הן לא נשמרות.
+          גרסת תצוגה: שלבים מהדוח של 03/12, שעות וחשבונות פתוחים מהייצוא של 14/12. אפשר לנסות החלטות, אבל הן לא נשמרות.
         </Alert>
       )}
       {projectId ? <ProjectPage id={projectId} me={me} /> : route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}
