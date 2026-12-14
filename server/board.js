@@ -16,6 +16,24 @@ function submitStatus(m) {
   return 'none';
 }
 
+// Last submitted invoice per project (drafts "ביצירה" excluded) and the hours reported
+// after that date. If the invoice is older than the hours file, hoursSinceFrom says from
+// which date the count starts, so the number is a minimum.
+function lastInvoiceInfo() {
+  const last = new Map(db.prepare(`SELECT project_id, MAX(submitted_at) d FROM invoices
+    WHERE project_id IS NOT NULL AND submitted_at IS NOT NULL AND COALESCE(status,'')<>'ביצירה'
+    GROUP BY project_id`).all().map((r) => [r.project_id, r.d]));
+  const first = db.prepare('SELECT MIN(day) d FROM hours_daily').get().d;
+  const sumAfter = db.prepare('SELECT COALESCE(SUM(hours),0) h FROM hours_daily WHERE project_id=? AND day>?');
+  const sumAll = db.prepare('SELECT COALESCE(SUM(hours),0) h FROM hours_daily WHERE project_id=?');
+  return (id) => {
+    const d = last.get(id) || null;
+    if (!first) return { lastInvoiceDate: d, hoursSinceInvoice: null, hoursSinceFrom: null };
+    if (d && d >= first) return { lastInvoiceDate: d, hoursSinceInvoice: sumAfter.get(id, d).h, hoursSinceFrom: null };
+    return { lastInvoiceDate: d, hoursSinceInvoice: sumAll.get(id).h, hoursSinceFrom: first };
+  };
+}
+
 function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
   const s = getSettings();
   const projects = db.prepare('SELECT * FROM projects').all();
@@ -25,6 +43,7 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
     FROM invoices WHERE status='הוגש' AND project_id IS NOT NULL AND received < amount - 1 GROUP BY project_id`).all();
   const openInv = new Map(inv.map((r) => [r.project_id, r]));
   const dec = latestDecisions();
+  const lastInv = lastInvoiceInfo();
 
   const msByProject = new Map();
   for (const m of ms) {
@@ -88,6 +107,7 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
       relevant,
       openInvoices: oi ? { count: oi.n, amount: oi.amt - (oi.recv || 0) } : null,
       feeTotal: p.fee_total, leftToInvoice: p.left_to_invoice,
+      ...lastInv(p.id),
     });
   }
 
@@ -116,7 +136,7 @@ function projectDetail(id) {
   const firstOpen = new Map();
   for (const m of ms) if ((m.invoiced_pct || 0) < DONE && !firstOpen.has(m.subcontract)) firstOpen.set(m.subcontract, m.id);
   return {
-    project: p, hours: h, invoices, history,
+    project: p, hours: h, invoices, history, ...lastInvoiceInfo()(id),
     milestones: ms.map((m) => ({
       ...m, status: submitStatus(m), decision: latest.get(m.id) || null,
       relevant: firstOpen.get(m.subcontract) === m.id,

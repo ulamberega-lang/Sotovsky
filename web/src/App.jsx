@@ -29,6 +29,13 @@ const ils = (n) => (n == null ? '—' : `${Math.round(n).toLocaleString('he-IL')
 const pct = (n) => (n == null ? '—' : `${Math.round(n * 100)}%`)
 const hrs = (n) => (n ? n.toFixed(1) : '0')
 const fmtDate = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '')
+// "Since last invoice": hours reported after the last submitted invoice. When the invoice is
+// older than the hours file (or there is none), the count starts at the file's first date.
+const sinceText = (x, start) => {
+  if (x.hoursSinceInvoice == null) return null
+  const partial = x.hoursSinceFrom && !(start && start >= x.hoursSinceFrom)
+  return `${hrs(x.hoursSinceInvoice)}${partial ? ` (מאז ${fmtDate(x.hoursSinceFrom)})` : ''}`
+}
 const today = () => new Date().toISOString().slice(0, 10)
 
 function useHashRoute() {
@@ -226,6 +233,11 @@ function Board({ me }) {
                       שעות 7 ימים: <b>{hrs(c.h7)}</b> · 30 יום: <b>{hrs(c.h30)}</b>
                     </Typography>
                   </Stack>
+                  <Typography variant="caption" color="text.secondary" component="div" mt={0.5}>
+                    התחלה: <b>{fmtDate(c.startDate) || '—'}</b>
+                    {' · '}חשבון אחרון: <b>{fmtDate(c.lastInvoiceDate) || 'אין'}</b>
+                    {sinceText(c, c.startDate) && <>{' · '}{c.lastInvoiceDate ? 'שעות מאז החשבון' : 'שעות מתחילת הפרויקט'}: <b>{sinceText(c, c.startDate)}</b></>}
+                  </Typography>
                   <Box mt={1}>
                     {c.relevant.length === 0
                       ? <Typography variant="body2" color="text.secondary">אין אבן דרך להגשה</Typography>
@@ -259,7 +271,9 @@ function ProjectPage({ id, me }) {
         {p.id} · {p.client} · אחראי: {p.responsible || '—'} {p.frozen ? '· מוקפא' : ''}
       </Typography>
       <Stack direction="row" spacing={2} mb={3} flexWrap="wrap" useFlexGap>
-        {[['שעות 7 ימים', hrs(d.hours.h7)], ['שעות 30 יום', hrs(d.hours.h30)], ['שכ"ט', ils(p.fee_total)],
+        {[['תאריך התחלה', fmtDate(p.start_date) || '—'], ['חשבון אחרון', fmtDate(d.lastInvoiceDate) || 'אין'],
+          ...(sinceText(d, p.start_date) ? [[d.lastInvoiceDate ? 'שעות מאז החשבון' : 'שעות מתחילת הפרויקט', sinceText(d, p.start_date)]] : []),
+          ['שעות 7 ימים', hrs(d.hours.h7)], ['שעות 30 יום', hrs(d.hours.h30)], ['שכ"ט', ils(p.fee_total)],
           ['יתרה להגשה', ils(p.left_to_invoice)], ['התקבל', ils(p.received_total)]].map(([k, v]) => (
           <Paper key={k} variant="outlined" sx={{ px: 2, py: 1 }}>
             <Typography variant="caption" color="text.secondary">{k}</Typography>
@@ -335,8 +349,7 @@ const IMPORT_SLOTS = [
   ['stages', 'דוח תקצוב שעות לשלבים בתתי חוזים - מקוצר', 'MP_stages'],
   ['projects', 'ניהול עסקי > פרויקטים עסקיים', 'MP_projects'],
   ['pmProjects', 'ניהול פרויקט > פרויקטים (סטטוס מוקפא)', 'MP_pm_projects'],
-  ['hours7', 'סיכום שעות לפרויקט - 7 ימים אחרונים', 'MP_hours_7d'],
-  ['hours30', 'סיכום שעות לפרויקט - 30 ימים אחרונים', 'MP_hours_30d'],
+  ['hoursDetail', 'דוח שעות עבודה > סיכום שעות לפרויקט מפורט לעובדים (מ-01/01/2025 עד היום)', 'MP_hours_detail'],
   ['invoices', 'ניהול עסקי > חשבונות (בלי סינון)', 'MP_invoices'],
 ]
 function Admin() {
@@ -463,7 +476,7 @@ export default function App() {
       </AppBar>
       {import.meta.env.VITE_DEMO && (
         <Alert severity="info" sx={{ borderRadius: 0 }}>
-          גרסת תצוגה: שלבים מהדוח של 03/12, שעות וחשבונות פתוחים מהייצוא של 14/12. אפשר לנסות החלטות, אבל הן לא נשמרות.
+          גרסת תצוגה: שלבים מהדוח של 03/12, שעות וחשבונות מהייצוא של 14/12. אפשר לנסות החלטות, אבל הן לא נשמרות.
         </Alert>
       )}
       {projectId ? <ProjectPage id={projectId} me={me} /> : route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}

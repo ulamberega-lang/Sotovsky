@@ -34,6 +34,10 @@ CREATE INDEX IF NOT EXISTS ix_ms_project ON milestones(project_id);
 CREATE TABLE IF NOT EXISTS hours (
   project_id TEXT PRIMARY KEY, h7 REAL DEFAULT 0, h30 REAL DEFAULT 0, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS hours_daily (
+  project_id TEXT NOT NULL, day TEXT NOT NULL, hours REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_hd_project ON hours_daily(project_id, day);
 CREATE TABLE IF NOT EXISTS invoices (
   run_no TEXT PRIMARY KEY, project_name TEXT, project_id TEXT,
   amount REAL, amount_vat REAL, submitted_at TEXT, client TEXT,

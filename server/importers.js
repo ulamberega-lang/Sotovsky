@@ -171,6 +171,51 @@ function importHours(buffer, period) {
   return { rows: rows.length, warnings };
 }
 
+// ---- Detailed hours: "דוח שעות עבודה" > "סיכום שעות לפרויקט מפורט לעובדים" ----
+// Not a flat table: a "פרויקט:" line ("<name> <number>"), then employee blocks with
+// date / stage / description / hours rows and subtotal lines. We keep one row per entry.
+function importHoursDetail(buffer, { today = new Date().toISOString().slice(0, 10) } = {}) {
+  const wb = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+  const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: true });
+  const entries = [];
+  let project = null;
+  for (const r of grid) {
+    const cells = (r || []).filter((c) => c !== null && norm(c) !== '');
+    if (!cells.length) continue;
+    const strs = cells.map((c) => (c instanceof Date ? c : norm(c)));
+    if (strs.includes('פרויקט:')) {
+      const name = strs.find((c) => typeof c === 'string' && c !== 'פרויקט:') || '';
+      const m = name.match(/(\d[\w-]*)$/);
+      project = m ? m[1] : null;
+      continue;
+    }
+    if (!project) continue;
+    const dateCell = cells.find((c) => c instanceof Date || /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(norm(c)));
+    const hoursCell = strs.find((c) => typeof c === 'string' && /^\d+:\d{2}$/.test(c));
+    if (!dateCell || !hoursCell) continue; // headers, subtotals, wrapped description lines
+    entries.push([project, isoDate(dateCell), hoursVal(hoursCell)]);
+  }
+  if (!entries.length) throw new Error('לא נמצאו דיווחי שעות בקובץ. האם זה "סיכום שעות לפרויקט מפורט לעובדים"?');
+  const known = new Set(db.prepare('SELECT id FROM projects').all().map((r) => r.id));
+  const unknown = new Set(entries.map((e) => e[0]).filter((id) => !known.has(id)));
+  const d7 = new Date(today); d7.setDate(d7.getDate() - 6);
+  const d30 = new Date(today); d30.setDate(d30.getDate() - 29);
+  const t = nowIso();
+  db.transaction(() => {
+    db.prepare('DELETE FROM hours_daily').run();
+    const ins = db.prepare('INSERT INTO hours_daily(project_id,day,hours) VALUES (?,?,?)');
+    for (const e of entries) ins.run(...e);
+    // Keep the 7/30-day totals in the hours table so the board and sort stay the same.
+    db.prepare('DELETE FROM hours').run();
+    db.prepare(`INSERT INTO hours(project_id,h7,h30,updated_at)
+      SELECT project_id, SUM(CASE WHEN day>=? THEN hours ELSE 0 END), SUM(CASE WHEN day>=? THEN hours ELSE 0 END), ?
+      FROM hours_daily GROUP BY project_id`).run(d7.toISOString().slice(0, 10), d30.toISOString().slice(0, 10), t);
+  })();
+  const warnings = [];
+  if (unknown.size) warnings.push(`שעות ל-${unknown.size} פרויקטים שלא נמצאו ברשימת הפרויקטים`);
+  return { rows: entries.length, warnings };
+}
+
 // ---- Invoice list: "חשבונות - רשימת חשבונות" ----
 function importInvoices(buffer) {
   const { rows } = readRows(buffer, 'מס\' רץ');
@@ -215,10 +260,11 @@ const KINDS = {
   pmProjects: { label: 'ניהול פרויקטים (סטטוס)', fn: importPmProjects },
   hours7: { label: 'שעות 7 ימים', fn: (b) => importHours(b, 7) },
   hours30: { label: 'שעות 30 יום', fn: (b) => importHours(b, 30) },
+  hoursDetail: { label: 'דיווחי שעות מפורטים', fn: (b) => importHoursDetail(b) },
   invoices: { label: 'רשימת חשבונות', fn: importInvoices },
 };
 // Order matters: projects first so later files can match against them.
-const ORDER = ['projects', 'pmProjects', 'stages', 'hours7', 'hours30', 'invoices'];
+const ORDER = ['projects', 'pmProjects', 'stages', 'hours7', 'hours30', 'hoursDetail', 'invoices'];
 
 function runImports(files, userName) {
   const results = [];
@@ -238,4 +284,4 @@ function runImports(files, userName) {
   return results;
 }
 
-module.exports = { runImports, KINDS, ORDER };
+module.exports = { importHoursDetail, runImports, KINDS, ORDER };
