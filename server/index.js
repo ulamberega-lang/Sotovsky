@@ -44,6 +44,7 @@ function readSession(req) {
 }
 
 const app = express();
+app.set('trust proxy', 1); // Render terminates TLS: keeps https in generated links
 app.use(express.json({ limit: '200kb' }));
 app.use(cookieParser());
 
@@ -147,7 +148,51 @@ app.post('/api/import-tables', adminOnly, express.raw({ type: 'application/gzip'
   res.json({ ok: true, counts });
 });
 
-app.post('/api/import', adminOnly, upload.fields(Object.keys(KINDS).map((name) => ({ name, maxCount: 1 }))), (req, res) => {
+// ---- Automatic upload from the office PC ----
+// An admin downloads a small Windows script with its own key; only the key's hash is stored.
+// The key can only run imports. Making a new script replaces the old key.
+const sha = (v) => crypto.createHash('sha256').update(v).digest('hex');
+function importAuth(req, res, next) {
+  const key = req.get('x-upload-key');
+  if (!key) return adminOnly(req, res, next);
+  const row = db.prepare("SELECT value FROM app_secrets WHERE key='uploadKeyHash'").get();
+  const a = Buffer.from(sha(key)), b = Buffer.from(row?.value || '');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'מפתח העלאה שגוי' });
+  req.user = { display_name: 'העלאה אוטומטית', role: 'admin' };
+  next();
+}
+const UPLOAD_FILES = { stages: 'MP_stages.xls', projects: 'MP_projects.xlsx', pmProjects: 'MP_pm_projects.xlsx',
+  hoursTotal: 'MP_hours_total.xls', hoursDetail: 'MP_hours_detail.xls', invoices: 'MP_invoices.xlsx' };
+app.post('/api/upload-script', adminOnly, (req, res) => {
+  const key = crypto.randomBytes(24).toString('base64url');
+  db.prepare("INSERT INTO app_secrets(key,value) VALUES ('uploadKeyHash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(sha(key));
+  const url = `${req.protocol}://${req.get('host')}/api/import`;
+  const lines = [
+    '@echo off', 'setlocal EnableDelayedExpansion', 'chcp 65001 >nul',
+    'rem Uploads the Master Plan exports from Documents to the milestone tracker.',
+    'rem First run (from anywhere): installs itself and schedules a daily run at 13:00.',
+    `set "KEY=${key}"`, `set "URL=${url}"`,
+    'set "D=%USERPROFILE%\\Documents"', 'set "HOME_BAT=%LOCALAPPDATA%\\niv-upload.bat"', 'set "LOG=%LOCALAPPDATA%\\niv-upload.log"',
+    'if /i not "%~f0"=="%HOME_BAT%" (',
+    '  copy /y "%~f0" "%HOME_BAT%" >nul',
+    '  schtasks /create /f /tn "Niv tracker upload" /sc daily /st 13:00 /tr "\\"%HOME_BAT%\\"" >nul',
+    '  echo Installed: uploads every day at 13:00.',
+    ')',
+    'set "ARGS="',
+    ...Object.entries(UPLOAD_FILES).map(([k, f]) => `if exist "%D%\\${f}" set ARGS=!ARGS! -F "${k}=@%D%\\${f}"`),
+    'if not defined ARGS ( echo %date% %time% no files found>>"%LOG%" & exit /b 1 )',
+    'echo %date% %time%>>"%LOG%"',
+    'curl.exe -s -S --max-time 300 --retry 3 --retry-delay 60 -H "X-Upload-Key: %KEY%" !ARGS! "%URL%">>"%LOG%" 2>&1',
+    'echo.>>"%LOG%"',
+    'echo Upload done. Log: %LOG%',
+    'if /i not "%~f0"=="%HOME_BAT%" pause',
+  ];
+  res.set('Content-Type', 'application/octet-stream');
+  res.set('Content-Disposition', 'attachment; filename="niv-upload.bat"');
+  res.send(lines.join('\r\n') + '\r\n');
+});
+
+app.post('/api/import', importAuth, upload.fields(Object.keys(KINDS).map((name) => ({ name, maxCount: 1 }))), (req, res) => {
   const files = {};
   for (const [k, arr] of Object.entries(req.files || {})) files[k] = arr[0].buffer;
   if (!Object.keys(files).length) return res.status(400).json({ error: 'לא נבחרו קבצים' });

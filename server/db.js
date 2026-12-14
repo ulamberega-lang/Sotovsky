@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT CHECK (role IN ('admin','editor','viewer'))
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS app_secrets (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS sync_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT (datetime('now')),
   kind TEXT, rows INTEGER, warnings TEXT, user_name TEXT

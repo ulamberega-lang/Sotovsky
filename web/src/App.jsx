@@ -467,6 +467,14 @@ function Admin() {
     catch (e) { setResults([{ ok: false, label: 'ייבוא', error: e.message }]) }
     setBusy(false)
   }
+  const downloadScript = async () => {
+    const r = await fetch('/api/upload-script', { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return setMsg('ההורדה נכשלה')
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(await r.blob())
+    a.download = 'niv-upload.bat'
+    a.click()
+  }
   const saveSettings = async () => { setSettings(await api('/settings', { method: 'PUT', body: settings })); setMsg('ההגדרות נשמרו') }
   const addUser = async () => {
     try { await api('/users', { method: 'POST', body: nu }); setUsers(await api('/users')); setNu({ username: '', displayName: '', password: '', role: 'viewer' }); setMsg('המשתמש נשמר') }
@@ -504,6 +512,15 @@ function Admin() {
             </Alert>
           ))}
         </Stack>}
+      </Paper>
+
+      <Paper sx={{ p: 3, mt: 2 }}>
+        <Typography fontWeight={700} mb={1}>העלאה אוטומטית מהמחשב במשרד</Typography>
+        <Typography variant="body2" color="text.secondary" mb={2}>
+          מורידים קובץ ומפעילים אותו פעם אחת בלחיצה כפולה. מאז הוא מעלה כל יום בשעה 13:00 את קבצי MP_ מתיקיית המסמכים.
+          הורדה חדשה מבטלת את הקובץ הקודם.
+        </Typography>
+        <Button variant="outlined" onClick={downloadScript}>הורדת קובץ העלאה אוטומטית</Button>
       </Paper>
 
       <Typography variant="h5" fontWeight={700} my={2}>הגדרות</Typography>
