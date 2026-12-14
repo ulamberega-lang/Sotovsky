@@ -75,6 +75,8 @@ app.post('/api/login', (req, res) => {
   res.json({ username: u.username, displayName: u.display_name, role: u.role });
 });
 app.post('/api/logout', (req, res) => { res.clearCookie('sid'); res.json({ ok: true }); });
+app.get('/api/health', (req, res) => res.json({ ok: true }));
+
 app.get('/api/me', auth(), (req, res) =>
   res.json({ username: req.user.username, displayName: req.user.display_name, role: req.user.role }));
 
@@ -145,3 +147,13 @@ app.use(express.static(dist));
 app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
 
 app.listen(PORT, () => console.log(`Listening on :${PORT}`));
+
+// ---- Keep-alive: Render's free plan sleeps after 15 idle minutes. ----
+// Calling our own public address counts as outside traffic, so the service stays up.
+const SELF_URL = process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL;
+if (SELF_URL && process.env.KEEPALIVE !== 'off') {
+  setInterval(() => {
+    fetch(`${SELF_URL}/api/health`).catch((e) => console.warn('Keep-alive ping failed:', e.message));
+  }, 10 * 60 * 1000);
+  console.log(`Keep-alive ping every 10 minutes to ${SELF_URL}/api/health`);
+}

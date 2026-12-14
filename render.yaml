@@ -2,15 +2,17 @@ services:
   - type: web
     name: niv-milestone-tracker
     runtime: node
-    plan: starter
+    plan: free
     region: frankfurt
     buildCommand: npm run build
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DB_PATH
-        value: /var/data/data.sqlite
+      # Postgres (e.g. Neon free). The SQLite file is kept there, because the free plan has no disk.
+      - key: DATABASE_URL
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: ADMIN_USER
@@ -19,7 +21,3 @@ services:
         sync: false
       - key: ADMIN_NAME
         sync: false
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 1

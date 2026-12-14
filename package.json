@@ -4,7 +4,7 @@
   "description": "מעקב אבני דרך והגשות חשבונות - סוטובסקי מערכות",
   "scripts": {
     "build": "npm ci --prefix server && npm ci --prefix web && npm run build --prefix web",
-    "start": "node server/index.js"
+    "start": "node server/start.js"
   },
   "engines": { "node": ">=20" }
 }

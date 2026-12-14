@@ -5,7 +5,8 @@ const path = require('path');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data.sqlite');
 const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
+// One file only when it is copied to Postgres (see snapshot.js).
+db.pragma(process.env.DATABASE_URL ? 'journal_mode = DELETE' : 'journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
 db.exec(`
@@ -78,5 +79,7 @@ function getSettings() {
   for (const r of db.prepare('SELECT key,value FROM settings').all()) out[r.key] = Number(r.value);
   return out;
 }
+
+require('./snapshot').watch(db);
 
 module.exports = { db, getSettings };
