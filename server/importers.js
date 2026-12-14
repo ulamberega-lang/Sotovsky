@@ -117,6 +117,8 @@ function importBusinessProjects(buffer) {
       received_total=excluded.received_total, updated_at=excluded.updated_at`);
   let n = 0;
   db.transaction(() => {
+    // The business list holds the active projects; anything not in it is treated as inactive.
+    db.prepare('UPDATE projects SET active=0').run();
     for (const r of rows) {
       const id = pid(r["מס' פרויקט"]);
       if (!id) continue;
