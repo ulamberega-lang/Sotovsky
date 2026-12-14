@@ -13,6 +13,7 @@ import EditNoteIcon from '@mui/icons-material/EditNote'
 
 // ---------- helpers ----------
 async function api(path, opts = {}) {
+  if (import.meta.env.VITE_DEMO) return (await import('./demo.js')).demoApi(path, opts)
   const res = await fetch(`/api${path}`, {
     credentials: 'same-origin',
     headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
@@ -212,7 +213,7 @@ function Board({ me }) {
               <Card variant="outlined">
                 <CardContent sx={{ pb: '12px !important' }}>
                   <Stack direction="row" alignItems="baseline" spacing={1.5} flexWrap="wrap" useFlexGap>
-                    <Link href={`#/project/${encodeURIComponent(c.id)}`} underline="hover" variant="h6" fontWeight={700} color="inherit">
+                    <Link href={`#project-${encodeURIComponent(c.id)}`} underline="hover" variant="h6" fontWeight={700} color="inherit">
                       {c.name}
                     </Link>
                     <Typography variant="body2" color="text.secondary">{c.id} · {c.client}</Typography>
@@ -251,7 +252,7 @@ function ProjectPage({ id, me }) {
   const paidInv = d.invoices.filter((i) => i.received >= (i.amount || 0) - 1)
   return (
     <Container maxWidth="lg" sx={{ py: 3 }}>
-      <Button startIcon={<ArrowForwardIcon />} href="#/">חזרה לרשימה</Button>
+      <Button startIcon={<ArrowForwardIcon />} href="#">חזרה לרשימה</Button>
       <Typography variant="h5" fontWeight={700} mt={1}>{p.name}</Typography>
       <Typography color="text.secondary" mb={2}>
         {p.id} · {p.client} · אחראי: {p.responsible || '—'} {p.frozen ? '· מוקפא' : ''}
@@ -372,7 +373,7 @@ function Admin() {
 
   return (
     <Container maxWidth="md" sx={{ py: 3 }}>
-      <Button startIcon={<ArrowForwardIcon />} href="#/">חזרה לרשימה</Button>
+      <Button startIcon={<ArrowForwardIcon />} href="#">חזרה לרשימה</Button>
       <Typography variant="h5" fontWeight={700} my={2}>עדכון נתונים ממאסטר פלאן</Typography>
       <Paper sx={{ p: 3 }}>
         <Typography variant="body2" color="text.secondary" mb={2}>
@@ -446,18 +447,23 @@ export default function App() {
   if (me === undefined) return null
   if (!me) return <Login onLogin={setMe} />
   const logout = async () => { await api('/logout', { method: 'POST' }); setMe(null) }
-  const projectId = route.startsWith('project/') ? decodeURIComponent(route.slice(8)) : null
+  const projectId = route.startsWith('project-') ? decodeURIComponent(route.slice(8)) : null
   return (
     <>
       <AppBar position="sticky" elevation={0}>
         <Toolbar>
-          <Link href="#/" color="inherit" underline="none"><Typography variant="h6" fontWeight={700}>מעקב אבני דרך והגשות</Typography></Link>
+          <Link href="#" color="inherit" underline="none"><Typography variant="h6" fontWeight={700}>מעקב אבני דרך והגשות</Typography></Link>
           <Box flexGrow={1} />
           <Typography variant="body2" sx={{ mx: 2 }}>{me.displayName}</Typography>
-          {me.role === 'admin' && <IconButton color="inherit" href="#/admin" title="עדכון נתונים והגדרות"><SettingsIcon /></IconButton>}
+          {me.role === 'admin' && <IconButton color="inherit" href="#admin" title="עדכון נתונים והגדרות"><SettingsIcon /></IconButton>}
           <IconButton color="inherit" onClick={logout} title="יציאה"><LogoutIcon /></IconButton>
         </Toolbar>
       </AppBar>
+      {import.meta.env.VITE_DEMO && (
+        <Alert severity="info" sx={{ borderRadius: 0 }}>
+          גרסת תצוגה: נתוני השלבים מהדוח של 03/12, בלי שעות וחשבונות. אפשר לנסות החלטות, אבל הן לא נשמרות.
+        </Alert>
+      )}
       {projectId ? <ProjectPage id={projectId} me={me} /> : route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}
     </>
   )
