@@ -112,7 +112,7 @@ app.post('/api/import', adminOnly, upload.fields(Object.keys(KINDS).map((name) =
 });
 
 app.put('/api/settings', adminOnly, (req, res) => {
-  const allowed = ['weight7', 'weight30', 'hourlyMinAmount'];
+  const allowed = ['weight7', 'weight30', 'hourlyMinAmount', 'newMonths'];
   const up = db.prepare('UPDATE settings SET value=? WHERE key=?');
   for (const k of allowed) {
     if (req.body?.[k] === undefined) continue;

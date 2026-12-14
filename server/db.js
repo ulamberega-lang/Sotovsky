@@ -62,6 +62,7 @@ const DEFAULT_SETTINGS = {
   weight7: '0.7',
   weight30: '0.3',
   hourlyMinAmount: '2000',
+  newMonths: '3',
 };
 const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insSetting.run(k, v);

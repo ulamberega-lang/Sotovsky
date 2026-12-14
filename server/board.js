@@ -69,7 +69,10 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
       });
     }
 
-    const isNew = list.every((m) => (m.invoiced_pct || 0) === 0);
+    // New = started within the last `newMonths` months and nothing invoiced yet.
+    const cutoff = new Date(today); cutoff.setMonth(cutoff.getMonth() - (s.newMonths || 3));
+    const recent = !!p.start_date && p.start_date >= cutoff.toISOString().slice(0, 10);
+    const isNew = recent && list.every((m) => (m.invoiced_pct || 0) === 0);
     const allDone = relevant.length === 0;
     const allDeferred = relevant.length > 0 && relevant.every((r) => r.deferred);
     const oi = openInv.get(p.id);

@@ -409,6 +409,7 @@ function Admin() {
       {settings && <Paper sx={{ p: 3 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <TextField label="מינימום לחשבון שעות (₪)" type="number" value={settings.hourlyMinAmount} onChange={(e) => setSettings({ ...settings, hourlyMinAmount: e.target.value })} />
+          <TextField label="פרויקט חדש: התחיל ב-X חודשים אחרונים" type="number" value={settings.newMonths} onChange={(e) => setSettings({ ...settings, newMonths: e.target.value })} />
           <TextField label="משקל שעות 7 ימים" type="number" value={settings.weight7} onChange={(e) => setSettings({ ...settings, weight7: e.target.value })} inputProps={{ step: 0.1 }} />
           <TextField label="משקל שעות 30 יום" type="number" value={settings.weight30} onChange={(e) => setSettings({ ...settings, weight30: e.target.value })} inputProps={{ step: 0.1 }} />
         </Stack>
