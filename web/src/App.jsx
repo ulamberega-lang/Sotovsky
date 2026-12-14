@@ -128,21 +128,57 @@ function DecisionDialog({ milestone, onClose, onSaved }) {
   )
 }
 
+// ---------- small display pieces ----------
+// A label over a value; the row of these replaces "a · b · c" strings.
+function Stat({ label, value, strong }) {
+  return (
+    <Box sx={{ minWidth: 96, flexShrink: 0, whiteSpace: 'nowrap' }}>
+      <Typography variant="caption" color="text.secondary" component="div" lineHeight={1.4}>{label}</Typography>
+      <Typography fontWeight={strong ? 700 : 600} color={strong ? 'secondary.main' : 'text.primary'} fontSize={15}>{value}</Typography>
+    </Box>
+  )
+}
+function StatRow({ items }) {
+  return (
+    <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", columnGap: 4, rowGap: 1.5 }}>
+      {items.filter(Boolean).map(([label, value, strong]) => <Stat key={label} label={label} value={value} strong={strong} />)}
+    </Stack>
+  )
+}
+// How much of the fee has been invoiced: the one figure Niv scans for on every project.
+function FeeGauge({ fee, left }) {
+  if (!fee || fee <= 0) return null
+  const billed = Math.min(Math.max(fee - (left ?? fee), 0), fee)
+  const share = billed / fee
+  return (
+    <Box sx={{ width: { xs: '100%', sm: 220 } }}>
+      <Typography variant="caption" color="text.secondary" component="div">
+        חויב <Box component="b" sx={{ color: 'text.primary' }}>{Math.round(share * 100)}%</Box> מהשכ"ט
+      </Typography>
+      <Box role="meter" aria-valuenow={Math.round(share * 100)} aria-valuemin={0} aria-valuemax={100} aria-label='חויב מתוך שכ"ט'
+        sx={{ height: 8, borderRadius: 4, bgcolor: '#DCE7EC', overflow: 'hidden', my: 0.5 }}>
+        <Box sx={{ height: '100%', width: `${share * 100}%`, bgcolor: 'secondary.main', borderRadius: 4 }} />
+      </Box>
+      <Typography variant="caption" color="text.secondary">{ils(billed)} מתוך {ils(fee)}</Typography>
+    </Box>
+  )
+}
+
 // ---------- milestone line (on a card) ----------
 function MilestoneLine({ m, canEdit, onDecide }) {
   const d = m.decision
   const st = STATUS[m.status]
   return (
-    <Box sx={{ py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <Typography variant="caption" color="text.secondary" sx={{ minWidth: 120 }}>{m.subcontract}</Typography>
+    <Box sx={{ py: 1.25, px: 2, '&:not(:first-of-type)': { borderTop: '1px solid', borderColor: 'divider' } }}>
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: "wrap" }}>
+        <Typography variant="body2" color="text.secondary" sx={{ minWidth: { sm: 150 }, flexBasis: { xs: '100%', sm: 'auto' }, flexShrink: 0 }}>{m.subcontract}</Typography>
         <Typography fontWeight={600}>{m.is_hourly ? 'חשבון שעות' : m.name}</Typography>
-        {!m.is_hourly && <Chip size="small" label={`${pct(m.stage_pct)} · ${ils(m.base_fee)}`} variant="outlined" />}
+        {!m.is_hourly && <Typography variant="body2" color="text.secondary">{pct(m.stage_pct)} מהחוזה, {ils(m.base_fee)}</Typography>}
         {m.is_hourly ? (
           m.hourlyUnbilled == null
             ? <Chip size="small" label="אין נתון שעות לשלב" />
             : m.hourlyUnbilled >= m.hourlyMin
-              ? <Chip size="small" color="success" label={`אפשר להגיש · ${ils(m.hourlyUnbilled)}`} />
+              ? <Chip size="small" color="success" label={`אפשר להגיש: ${ils(m.hourlyUnbilled)}`} />
               : <Chip size="small" label={`הצטבר ${ils(m.hourlyUnbilled)} (מינ' ${ils(m.hourlyMin)})`} />
         ) : (
           <Chip size="small" color={st.color} label={m.status === 'partial' ? `${st.label} ${pct(m.invoiced_pct)}` : st.label} />
@@ -210,8 +246,7 @@ function Board({ me }) {
         <FormControlLabel control={<Switch checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />} label="הצג הכל" />
         <Box flexGrow={1} />
         <Typography variant="body2" color="text.secondary">
-          {lastImport ? `עדכון אחרון: ${new Date(lastImport.at + 'Z').toLocaleString('he-IL')}` : 'עוד לא נטענו נתונים'}
-          {' · '}{cards.length} פרויקטים
+          {lastImport ? `עודכן ${new Date(lastImport.at + 'Z').toLocaleString('he-IL')}, ${cards.length} פרויקטים` : 'עוד לא נטענו נתונים'}
         </Typography>
       </Stack>
       {data.lastImports.slice(0, 6).some((l) => JSON.parse(l.warnings || '[]').length) && (
@@ -222,37 +257,49 @@ function Board({ me }) {
       <Stack spacing={1.5}>
         {cards.map((c) => {
           const header = c.group !== lastGroup ? (lastGroup = c.group, GROUP[c.group]) : null
+          const count = header ? cards.filter((x) => x.group === c.group).length : 0
+          const since = sinceText(c, c.startDate)
           return (
             <Box key={c.id}>
-              {header && <Typography variant="h6" fontWeight={700} mt={2} mb={1}>{header}</Typography>}
-              <Card variant="outlined">
-                <CardContent sx={{ pb: '12px !important' }}>
-                  <Stack direction="row" alignItems="baseline" spacing={1.5} flexWrap="wrap" useFlexGap>
-                    <Link href={`#project-${encodeURIComponent(c.id)}`} underline="hover" variant="h6" fontWeight={700} color="inherit">
-                      {c.name}
-                    </Link>
-                    <Typography variant="body2" color="text.secondary">{c.id} · {c.client}</Typography>
-                    {c.group === 'new' && <Chip size="small" color="secondary" label="חדש" />}
-                    {c.group === 'frozen' && <Chip size="small" label="מוקפא" />}
-                    {c.openInvoices && <Chip size="small" variant="outlined" color="warning" label={`${c.openInvoices.count} חשבונות פתוחים · ${ils(c.openInvoices.amount)}`} />}
-                    <Box flexGrow={1} />
-                    <Typography variant="caption" color="text.secondary">
-                      שעות 7 ימים: <b>{hrs(c.h7)}</b> · 30 יום: <b>{hrs(c.h30)}</b>
-                    </Typography>
+              {header && (
+                <Stack direction="row" alignItems="baseline" spacing={1.5} mt={3} mb={1.5}>
+                  <Typography variant="h5" component="h2">{header}</Typography>
+                  <Typography color="text.secondary">{count}</Typography>
+                </Stack>
+              )}
+              <Card sx={c.group === 'new' ? { borderLeft: '4px solid', borderLeftColor: 'secondary.main' } : undefined}>
+                <Box sx={{ p: 2, pb: 1.5 }}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between">
+                    <Box minWidth={0}>
+                      <Stack direction="row" alignItems="center" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+                        <Link href={`#project-${encodeURIComponent(c.id)}`} underline="hover" color="inherit"
+                          sx={{ fontSize: 19, fontWeight: 700, lineHeight: 1.3 }}>
+                          {c.name}
+                        </Link>
+                        {c.group === 'new' && <Chip size="small" color="secondary" label="חדש" />}
+                        {c.group === 'frozen' && <Chip size="small" label="מוקפא" />}
+                        {c.openInvoices && <Chip size="small" variant="outlined" color="warning" label={`${c.openInvoices.count} חשבונות פתוחים, ${ils(c.openInvoices.amount)}`} />}
+                      </Stack>
+                      <Typography variant="body2" color="text.secondary" mt={0.25}>פרויקט {c.id}, {c.client}</Typography>
+                    </Box>
+                    <FeeGauge fee={c.feeTotal} left={c.leftToInvoice} />
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" component="div" mt={0.5}>
-                    התחלה: <b>{fmtDate(c.startDate) || '—'}</b>
-                    {' · '}חשבון אחרון: <b>{fmtDate(c.lastInvoiceDate) || 'אין'}</b>
-                    {sinceText(c, c.startDate) && <>{' · '}שעות מאז החשבון: <b>{sinceText(c, c.startDate)}</b></>}
-                    {c.hTotal != null && <>{' · '}סה"כ שעות: <b>{hrs(c.hTotal)}</b></>}
-                    {c.feeTotal ? <>{' · '}שכ"ט: <b>{ils(c.feeTotal)}</b></> : null}
-                  </Typography>
-                  <Box mt={1}>
-                    {c.relevant.length === 0
-                      ? <Typography variant="body2" color="text.secondary">אין אבן דרך להגשה</Typography>
-                      : c.relevant.map((m) => <MilestoneLine key={m.id} m={m} canEdit={canEdit} onDecide={setEditing} />)}
+                  <Box mt={1.75}>
+                    <StatRow items={[
+                      ['התחלה', fmtDate(c.startDate) || '—'],
+                      ['חשבון אחרון', fmtDate(c.lastInvoiceDate) || 'אין'],
+                      since && ['שעות מאז החשבון', since, true],
+                      ['7 ימים', hrs(c.h7)],
+                      ['30 יום', hrs(c.h30)],
+                      c.hTotal != null && ['מתחילת הפרויקט', hrs(c.hTotal)],
+                    ]} />
                   </Box>
-                </CardContent>
+                </Box>
+                <Box sx={{ bgcolor: '#F6F9FA', borderTop: '1px solid', borderColor: 'divider' }}>
+                  {c.relevant.length === 0
+                    ? <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.25 }}>אין אבן דרך להגשה</Typography>
+                    : c.relevant.map((m) => <MilestoneLine key={m.id} m={m} canEdit={canEdit} onDecide={setEditing} />)}
+                </Box>
               </Card>
             </Box>
           )
@@ -287,22 +334,23 @@ function ProjectBody({ id, me }) {
     <DialogTitle sx={{ pl: 7 }}>
       <Typography variant="h5" component="span" fontWeight={700}>{p.name}</Typography>
       <Typography color="text.secondary">
-        {p.id} · {p.client} · אחראי: {p.responsible || '—'} {p.frozen ? '· מוקפא' : ''}
+        פרויקט {p.id}, {p.client}{p.responsible ? `, באחריות ${p.responsible}` : ''}{p.frozen ? ', מוקפא' : ''}
       </Typography>
     </DialogTitle>
     <DialogContent dividers>
-      <Stack direction="row" spacing={2} mb={3} flexWrap="wrap" useFlexGap>
-        {[['תאריך התחלה', fmtDate(p.start_date) || '—'], ['שכ"ט', ils(p.fee_total)],
-          ['שעות מתחילת הפרויקט', d.hours.h_total != null ? hrs(d.hours.h_total) : '—'],
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} justifyContent="space-between" mb={3}>
+        <StatRow items={[
+          ['תאריך התחלה', fmtDate(p.start_date) || '—'],
+          ['שכ"ט', ils(p.fee_total)],
+          ['יתרה להגשה', ils(p.left_to_invoice)],
+          ['התקבל', ils(p.received_total)],
           ['חשבון אחרון', fmtDate(d.lastInvoiceDate) || 'אין'],
-          ...(sinceText(d, p.start_date) ? [['שעות מאז החשבון', sinceText(d, p.start_date)]] : []),
-          ['שעות 7 ימים', hrs(d.hours.h7)], ['שעות 30 יום', hrs(d.hours.h30)],
-          ['יתרה להגשה', ils(p.left_to_invoice)], ['התקבל', ils(p.received_total)]].map(([k, v]) => (
-          <Paper key={k} variant="outlined" sx={{ px: 2, py: 1 }}>
-            <Typography variant="caption" color="text.secondary">{k}</Typography>
-            <Typography fontWeight={700}>{v}</Typography>
-          </Paper>
-        ))}
+          sinceText(d, p.start_date) && ['שעות מאז החשבון', sinceText(d, p.start_date), true],
+          ['7 ימים', hrs(d.hours.h7)],
+          ['30 יום', hrs(d.hours.h30)],
+          ['מתחילת הפרויקט', d.hours.h_total != null ? hrs(d.hours.h_total) : '—'],
+        ]} />
+        <FeeGauge fee={p.fee_total} left={p.left_to_invoice} />
       </Stack>
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small">
@@ -314,11 +362,11 @@ function ProjectBody({ id, me }) {
           </TableHead>
           <TableBody>
             {d.milestones.map((m) => (
-              <TableRow key={m.id} sx={m.relevant ? { bgcolor: '#fff8e1' } : undefined}>
+              <TableRow key={m.id} sx={m.relevant ? { bgcolor: '#E8F2F4' } : undefined}>
                 <TableCell>{m.subcontract}</TableCell>
                 <TableCell>{m.seq}</TableCell>
                 <TableCell sx={{ fontWeight: m.relevant ? 700 : 400 }}>{m.name}</TableCell>
-                <TableCell>{pct(m.stage_pct)} · {ils(m.base_fee)}</TableCell>
+                <TableCell>{pct(m.stage_pct)}, {ils(m.base_fee)}</TableCell>
                 <TableCell>
                   <Chip size="small" color={STATUS[m.status].color}
                     label={m.status === 'partial' ? `${STATUS[m.status].label} ${pct(m.invoiced_pct)}` : STATUS[m.status].label} />
@@ -332,7 +380,7 @@ function ProjectBody({ id, me }) {
           </TableBody>
         </Table>
       </Paper>
-      <Typography variant="h6" fontWeight={700} mt={4} mb={1}>חשבונות ({d.invoices.length}, שולמו {paidInv.length})</Typography>
+      <Typography variant="h6" mt={4} mb={1}>חשבונות ({d.invoices.length}, שולמו {paidInv.length})</Typography>
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead><TableRow>
