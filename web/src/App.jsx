@@ -10,10 +10,11 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import SettingsIcon from '@mui/icons-material/Settings'
 import LogoutIcon from '@mui/icons-material/Logout'
 import EditNoteIcon from '@mui/icons-material/EditNote'
+import { demoApi } from 'demo-api'
 
 // ---------- helpers ----------
 async function api(path, opts = {}) {
-  if (import.meta.env.VITE_DEMO) return (await import('./demo.js')).demoApi(path, opts)
+  if (demoApi) return demoApi(path, opts)
   const res = await fetch(`/api${path}`, {
     credentials: 'same-origin',
     headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
