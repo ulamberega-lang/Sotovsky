@@ -122,6 +122,31 @@ app.post('/api/milestones/:id/decision', canEdit, (req, res) => {
 
 // ---- Admin: imports, settings, users ----
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+// Bulk load of already-parsed Master Plan tables (gzip JSON: {table: {cols, rows}}), for a first load
+// prepared from the same Excel files. Replaces only Master Plan tables; users, decisions and settings stay.
+const TABLES = ['projects', 'milestones', 'hours', 'hours_daily', 'invoices'];
+app.post('/api/import-tables', adminOnly, express.raw({ type: 'application/gzip', limit: '10mb' }), (req, res) => {
+  let data;
+  try { data = JSON.parse(require('zlib').gunzipSync(req.body).toString()); }
+  catch (e) { return res.status(400).json({ error: 'קובץ לא תקין' }); }
+  const counts = {};
+  db.transaction(() => {
+    for (const t of TABLES) {
+      const d = data[t];
+      if (!d) continue;
+      const known = new Set(db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name));
+      if (!d.cols.every((c) => known.has(c))) throw new Error(`עמודה לא מוכרת בטבלה ${t}`);
+      db.prepare(`DELETE FROM ${t}`).run();
+      const ins = db.prepare(`INSERT INTO ${t}(${d.cols.join(',')}) VALUES (${d.cols.map(() => '?').join(',')})`);
+      for (const r of d.rows) ins.run(r);
+      counts[t] = d.rows.length;
+    }
+    const log = db.prepare('INSERT INTO sync_log(kind,rows,warnings,user_name) VALUES (?,?,?,?)');
+    for (const l of data.log || []) log.run(l.kind, l.rows, l.warnings, req.user.display_name);
+  })();
+  res.json({ ok: true, counts });
+});
+
 app.post('/api/import', adminOnly, upload.fields(Object.keys(KINDS).map((name) => ({ name, maxCount: 1 }))), (req, res) => {
   const files = {};
   for (const [k, arr] of Object.entries(req.files || {})) files[k] = arr[0].buffer;
