@@ -3,7 +3,7 @@
   "private": true,
   "description": "מעקב אבני דרך והגשות חשבונות - סוטובסקי מערכות",
   "scripts": {
-    "build": "npm ci --prefix server && npm ci --prefix web && npm run build --prefix web",
+    "build": "npm ci --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web",
     "start": "node server/start.js"
   },
   "engines": { "node": ">=20" }
