@@ -10,6 +10,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import SettingsIcon from '@mui/icons-material/Settings'
 import LogoutIcon from '@mui/icons-material/Logout'
 import EditNoteIcon from '@mui/icons-material/EditNote'
+import CloseIcon from '@mui/icons-material/Close'
 import { demoApi } from 'demo-api'
 
 // ---------- helpers ----------
@@ -32,7 +33,7 @@ const fmtDate = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '')
 // "Since last invoice": hours reported after the last submitted invoice. When the invoice is
 // older than the hours file (or there is none), the count starts at the file's first date.
 const sinceText = (x, start) => {
-  if (x.hoursSinceInvoice == null) return null
+  if (x.hoursSinceInvoice == null || !x.lastInvoiceDate) return null
   const partial = x.hoursSinceFrom && !(start && start >= x.hoursSinceFrom)
   return `${hrs(x.hoursSinceInvoice)}${partial ? ` (מאז ${fmtDate(x.hoursSinceFrom)})` : ''}`
 }
@@ -175,6 +176,12 @@ function Board({ me }) {
   const [showAll, setShowAll] = useState(false)
   const [editing, setEditing] = useState(null)
   const load = useCallback(() => api('/board').then(setData), [])
+  // A decision made in a project window shows on the list when the window closes.
+  useEffect(() => {
+    const f = () => { if (!window.location.hash.replace(/^#\/?/, '')) load() }
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [load])
   useEffect(() => { load() }, [load])
   const canEdit = me.role !== 'viewer'
 
@@ -236,7 +243,9 @@ function Board({ me }) {
                   <Typography variant="caption" color="text.secondary" component="div" mt={0.5}>
                     התחלה: <b>{fmtDate(c.startDate) || '—'}</b>
                     {' · '}חשבון אחרון: <b>{fmtDate(c.lastInvoiceDate) || 'אין'}</b>
-                    {sinceText(c, c.startDate) && <>{' · '}{c.lastInvoiceDate ? 'שעות מאז החשבון' : 'שעות מתחילת הפרויקט'}: <b>{sinceText(c, c.startDate)}</b></>}
+                    {sinceText(c, c.startDate) && <>{' · '}שעות מאז החשבון: <b>{sinceText(c, c.startDate)}</b></>}
+                    {c.hTotal != null && <>{' · '}סה"כ שעות: <b>{hrs(c.hTotal)}</b></>}
+                    {c.feeTotal ? <>{' · '}שכ"ט: <b>{ils(c.feeTotal)}</b></> : null}
                   </Typography>
                   <Box mt={1}>
                     {c.relevant.length === 0
@@ -255,25 +264,39 @@ function Board({ me }) {
 }
 
 // ---------- project page ----------
-function ProjectPage({ id, me }) {
+// Opens over the list as a window; closing goes back to the list where it was.
+const closeProject = () => { window.location.hash = '' }
+function ProjectDialog({ id, me }) {
+  return (
+    <Dialog open onClose={closeProject} fullWidth maxWidth="lg" scroll="paper">
+      <IconButton onClick={closeProject} title="סגירה" sx={{ position: 'absolute', top: 8, left: 8 }}><CloseIcon /></IconButton>
+      <ProjectBody key={id} id={id} me={me} />
+    </Dialog>
+  )
+}
+function ProjectBody({ id, me }) {
   const [d, setD] = useState(null), [err, setErr] = useState(''), [editing, setEditing] = useState(null)
   const load = useCallback(() => api(`/projects/${encodeURIComponent(id)}`).then(setD).catch((e) => setErr(e.message)), [id])
   useEffect(() => { load() }, [load])
-  if (err) return <Container sx={{ py: 3 }}><Alert severity="error">{err}</Alert></Container>
-  if (!d) return <Box textAlign="center" mt={8}><CircularProgress /></Box>
+  if (err) return <DialogContent><Alert severity="error">{err}</Alert></DialogContent>
+  if (!d) return <DialogContent><Box textAlign="center" my={6}><CircularProgress /></Box></DialogContent>
   const p = d.project, canEdit = me.role !== 'viewer'
   const paidInv = d.invoices.filter((i) => i.received >= (i.amount || 0) - 1)
   return (
-    <Container maxWidth="lg" sx={{ py: 3 }}>
-      <Button startIcon={<ArrowForwardIcon />} href="#">חזרה לרשימה</Button>
-      <Typography variant="h5" fontWeight={700} mt={1}>{p.name}</Typography>
-      <Typography color="text.secondary" mb={2}>
+    <>
+    <DialogTitle sx={{ pl: 7 }}>
+      <Typography variant="h5" component="span" fontWeight={700}>{p.name}</Typography>
+      <Typography color="text.secondary">
         {p.id} · {p.client} · אחראי: {p.responsible || '—'} {p.frozen ? '· מוקפא' : ''}
       </Typography>
+    </DialogTitle>
+    <DialogContent dividers>
       <Stack direction="row" spacing={2} mb={3} flexWrap="wrap" useFlexGap>
-        {[['תאריך התחלה', fmtDate(p.start_date) || '—'], ['חשבון אחרון', fmtDate(d.lastInvoiceDate) || 'אין'],
-          ...(sinceText(d, p.start_date) ? [[d.lastInvoiceDate ? 'שעות מאז החשבון' : 'שעות מתחילת הפרויקט', sinceText(d, p.start_date)]] : []),
-          ['שעות 7 ימים', hrs(d.hours.h7)], ['שעות 30 יום', hrs(d.hours.h30)], ['שכ"ט', ils(p.fee_total)],
+        {[['תאריך התחלה', fmtDate(p.start_date) || '—'], ['שכ"ט', ils(p.fee_total)],
+          ['שעות מתחילת הפרויקט', d.hours.h_total != null ? hrs(d.hours.h_total) : '—'],
+          ['חשבון אחרון', fmtDate(d.lastInvoiceDate) || 'אין'],
+          ...(sinceText(d, p.start_date) ? [['שעות מאז החשבון', sinceText(d, p.start_date)]] : []),
+          ['שעות 7 ימים', hrs(d.hours.h7)], ['שעות 30 יום', hrs(d.hours.h30)],
           ['יתרה להגשה', ils(p.left_to_invoice)], ['התקבל', ils(p.received_total)]].map(([k, v]) => (
           <Paper key={k} variant="outlined" sx={{ px: 2, py: 1 }}>
             <Typography variant="caption" color="text.secondary">{k}</Typography>
@@ -340,7 +363,8 @@ function ProjectPage({ id, me }) {
         </Stack>
       </>}
       {editing && <DecisionDialog milestone={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
-    </Container>
+    </DialogContent>
+    </>
   )
 }
 
@@ -349,6 +373,7 @@ const IMPORT_SLOTS = [
   ['stages', 'דוח תקצוב שעות לשלבים בתתי חוזים - מקוצר', 'MP_stages'],
   ['projects', 'ניהול עסקי > פרויקטים עסקיים', 'MP_projects'],
   ['pmProjects', 'ניהול פרויקט > פרויקטים (סטטוס מוקפא)', 'MP_pm_projects'],
+  ['hoursTotal', 'דוח שעות עבודה > סיכום שעות לפרויקט, פעיל=הכל, מ-01/01/2000 עד היום', 'MP_hours_total'],
   ['hoursDetail', 'דוח שעות עבודה > סיכום שעות לפרויקט מפורט לעובדים (מ-01/01/2025 עד היום)', 'MP_hours_detail'],
   ['invoices', 'ניהול עסקי > חשבונות (בלי סינון)', 'MP_invoices'],
 ]
@@ -479,7 +504,8 @@ export default function App() {
           גרסת תצוגה: שלבים מהדוח של 03/12, שעות וחשבונות מהייצוא של 14/12. אפשר לנסות החלטות, אבל הן לא נשמרות.
         </Alert>
       )}
-      {projectId ? <ProjectPage id={projectId} me={me} /> : route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}
+      {route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}
+      {projectId && <ProjectDialog id={projectId} me={me} />}
     </>
   )
 }

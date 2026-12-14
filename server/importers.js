@@ -151,9 +151,10 @@ function importPmProjects(buffer) {
 }
 
 // ---- Hours summary per project, for a period (7 or 30 days) ----
+// period: 7, 30, or 'total' (the same report run from the earliest date to today).
 function importHours(buffer, period) {
   const { rows } = readRows(buffer, "מס' פרויקט");
-  const col = period === 7 ? 'h7' : 'h30';
+  const col = period === 7 ? 'h7' : period === 30 ? 'h30' : 'h_total';
   const t = nowIso();
   const known = new Set(db.prepare('SELECT id FROM projects').all().map((r) => r.id));
   const warnings = [];
@@ -206,10 +207,12 @@ function importHoursDetail(buffer, { today = new Date().toISOString().slice(0, 1
     const ins = db.prepare('INSERT INTO hours_daily(project_id,day,hours) VALUES (?,?,?)');
     for (const e of entries) ins.run(...e);
     // Keep the 7/30-day totals in the hours table so the board and sort stay the same.
-    db.prepare('DELETE FROM hours').run();
+    db.prepare('UPDATE hours SET h7=0, h30=0').run();
     db.prepare(`INSERT INTO hours(project_id,h7,h30,updated_at)
       SELECT project_id, SUM(CASE WHEN day>=? THEN hours ELSE 0 END), SUM(CASE WHEN day>=? THEN hours ELSE 0 END), ?
-      FROM hours_daily GROUP BY project_id`).run(d7.toISOString().slice(0, 10), d30.toISOString().slice(0, 10), t);
+      FROM hours_daily WHERE true GROUP BY project_id
+      ON CONFLICT(project_id) DO UPDATE SET h7=excluded.h7, h30=excluded.h30, updated_at=excluded.updated_at`)
+      .run(d7.toISOString().slice(0, 10), d30.toISOString().slice(0, 10), t);
   })();
   const warnings = [];
   if (unknown.size) warnings.push(`שעות ל-${unknown.size} פרויקטים שלא נמצאו ברשימת הפרויקטים`);
@@ -260,11 +263,12 @@ const KINDS = {
   pmProjects: { label: 'ניהול פרויקטים (סטטוס)', fn: importPmProjects },
   hours7: { label: 'שעות 7 ימים', fn: (b) => importHours(b, 7) },
   hours30: { label: 'שעות 30 יום', fn: (b) => importHours(b, 30) },
+  hoursTotal: { label: 'שעות מתחילת הפרויקט', fn: (b) => importHours(b, 'total') },
   hoursDetail: { label: 'דיווחי שעות מפורטים', fn: (b) => importHoursDetail(b) },
   invoices: { label: 'רשימת חשבונות', fn: importInvoices },
 };
 // Order matters: projects first so later files can match against them.
-const ORDER = ['projects', 'pmProjects', 'stages', 'hours7', 'hours30', 'hoursDetail', 'invoices'];
+const ORDER = ['projects', 'pmProjects', 'stages', 'hours7', 'hours30', 'hoursDetail', 'hoursTotal', 'invoices'];
 
 function runImports(files, userName) {
   const results = [];

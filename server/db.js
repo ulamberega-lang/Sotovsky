@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS milestones (
 );
 CREATE INDEX IF NOT EXISTS ix_ms_project ON milestones(project_id);
 CREATE TABLE IF NOT EXISTS hours (
-  project_id TEXT PRIMARY KEY, h7 REAL DEFAULT 0, h30 REAL DEFAULT 0, updated_at TEXT
+  project_id TEXT PRIMARY KEY, h7 REAL DEFAULT 0, h30 REAL DEFAULT 0, h_total REAL, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS hours_daily (
   project_id TEXT NOT NULL, day TEXT NOT NULL, hours REAL NOT NULL
@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS sync_log (
   kind TEXT, rows INTEGER, warnings TEXT, user_name TEXT
 );
 `);
+// Columns added after the first release.
+if (!db.prepare('PRAGMA table_info(hours)').all().some((c) => c.name === 'h_total')) db.exec('ALTER TABLE hours ADD COLUMN h_total REAL');
 
 const DEFAULT_SETTINGS = {
   weight7: '0.7',

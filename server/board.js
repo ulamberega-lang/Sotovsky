@@ -103,7 +103,7 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
     cards.push({
       id: p.id, name: p.name, client: p.client, responsible: p.responsible,
       startDate: p.start_date, frozen: !!p.frozen, active: !!p.active,
-      h7: h.h7, h30: h.h30, score, group, isNew, allDone, allDeferred,
+      h7: h.h7, h30: h.h30, hTotal: h.h_total ?? null, score, group, isNew, allDone, allDeferred,
       relevant,
       openInvoices: oi ? { count: oi.n, amount: oi.amt - (oi.recv || 0) } : null,
       feeTotal: p.fee_total, leftToInvoice: p.left_to_invoice,
