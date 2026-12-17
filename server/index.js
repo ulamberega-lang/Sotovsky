@@ -108,6 +108,32 @@ app.get('/api/projects/:id', auth(), (req, res) => {
   res.json(d);
 });
 
+// ---- Niv's decisions: full log (newest first) and calendar of deferrals ----
+const DECISION_SQL = `SELECT d.id, d.milestone_id, d.decision, d.pct, d.defer_until, d.note, d.user_name, d.created_at,
+    m.project_id, m.subcontract, m.name AS stage, m.base_fee, m.stage_pct, m.invoiced_pct, m.is_hourly,
+    p.name AS project_name, p.client,
+    (SELECT MAX(id) FROM decisions WHERE milestone_id = d.milestone_id) = d.id AS is_latest
+  FROM decisions d LEFT JOIN milestones m ON m.id = d.milestone_id LEFT JOIN projects p ON p.id = m.project_id`;
+app.get('/api/decisions', auth(), (req, res) => {
+  const rows = db.prepare(`${DECISION_SQL} ORDER BY d.id DESC LIMIT 2000`).all();
+  const seen = db.prepare('SELECT last_id FROM decisions_seen WHERE username=?').get(req.user.username)?.last_id || 0;
+  res.json({ rows, seen });
+});
+app.get('/api/decisions/unseen', auth(), (req, res) => {
+  const seen = db.prepare('SELECT last_id FROM decisions_seen WHERE username=?').get(req.user.username)?.last_id || 0;
+  res.json({ count: db.prepare('SELECT COUNT(*) n FROM decisions WHERE id > ? AND user_name != ?').get(seen, req.user.display_name).n });
+});
+app.post('/api/decisions/seen', auth(), (req, res) => {
+  const max = db.prepare('SELECT MAX(id) m FROM decisions').get().m || 0;
+  db.prepare('INSERT INTO decisions_seen(username,last_id) VALUES (?,?) ON CONFLICT(username) DO UPDATE SET last_id=excluded.last_id').run(req.user.username, max);
+  res.json({ ok: true });
+});
+// Milestones whose latest decision is "defer", grouped by the date they were deferred to.
+app.get('/api/calendar', auth(), (req, res) => {
+  const rows = db.prepare(`${DECISION_SQL} WHERE d.decision='defer' ORDER BY d.defer_until, p.name`).all().filter((r) => r.is_latest);
+  res.json({ rows });
+});
+
 app.post('/api/milestones/:id/decision', canEdit, (req, res) => {
   const ms = db.prepare('SELECT id FROM milestones WHERE id=?').get(req.params.id);
   if (!ms) return res.status(404).json({ error: 'אבן דרך לא נמצאה' });

@@ -3,7 +3,7 @@ import {
   AppBar, Toolbar, Typography, Box, Container, Card, CardContent, Chip, Stack, TextField, Button,
   InputAdornment, FormControlLabel, Switch, Alert, Dialog, DialogTitle, DialogContent, DialogActions,
   ToggleButtonGroup, ToggleButton, Table, TableHead, TableRow, TableCell, TableBody, Link, IconButton,
-  MenuItem, Divider, CircularProgress, Tooltip, Paper,
+  MenuItem, Divider, CircularProgress, Tooltip, Paper, Badge,
 } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
@@ -11,6 +11,10 @@ import SettingsIcon from '@mui/icons-material/Settings'
 import LogoutIcon from '@mui/icons-material/Logout'
 import EditNoteIcon from '@mui/icons-material/EditNote'
 import CloseIcon from '@mui/icons-material/Close'
+import ListAltIcon from '@mui/icons-material/ListAlt'
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import { demoApi } from 'demo-api'
 
 // ---------- helpers ----------
@@ -559,11 +563,140 @@ function Admin() {
   )
 }
 
+// ---------- Niv's decisions: log and calendar ----------
+const decisionText = (r) => r.decision === 'submit' ? `להגיש ${r.pct ?? 100}%`
+  : r.decision === 'defer' ? `לדחות עד ${fmtDate(r.defer_until)}` : 'לא להגיש'
+const DECISION_COLOR = { submit: 'success', hold: 'default', defer: 'warning' }
+const stageAmount = (r) => (r.is_hourly ? 'לפי שעות' : `${pct(r.stage_pct)} מהחוזה, ${ils(r.base_fee)}`)
+const projectLabel = (r) => `${r.project_name || ''} (${r.project_id || '?'})`
+
+function downloadCsv(rows) {
+  const head = ['תאריך', 'מי', 'פרויקט', 'מספר', 'לקוח', 'תת חוזה', 'שלב', 'סכום השלב', 'החלטה', 'הערה', 'החלטה אחרונה']
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const lines = rows.map((r) => [fmtDate(r.created_at), r.user_name, r.project_name, r.project_id, r.client, r.subcontract,
+    r.stage, r.is_hourly ? 'לפי שעות' : Math.round(r.base_fee || 0), decisionText(r), r.note, r.is_latest ? 'כן' : 'לא'].map(esc).join(','))
+  const blob = new Blob(['\ufeff' + [head.map(esc).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `החלטות-ניב-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+}
+
+function DecisionRow({ r, isNew }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2, borderInlineStart: isNew ? '4px solid' : undefined, borderInlineStartColor: 'secondary.main' }}>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+        <Chip size="small" color={DECISION_COLOR[r.decision]} label={decisionText(r)} />
+        {isNew && <Chip size="small" color="secondary" variant="outlined" label="חדש" />}
+        {!r.is_latest && <Chip size="small" variant="outlined" label="הוחלף בהחלטה מאוחרת יותר" />}
+        <Box  sx={{ flexGrow: 1 }} />
+        <Typography variant="caption" color="text.secondary">{fmtDate(r.created_at)}, {r.user_name}</Typography>
+      </Stack>
+      <Link href={`#project-${encodeURIComponent(r.project_id)}`} underline="hover" color="inherit">
+        <Typography fontWeight={700} sx={{ mt: 1 }}>{projectLabel(r)}</Typography>
+      </Link>
+      <Typography variant="body2" color="text.secondary">
+        {[r.client, r.subcontract, r.stage].filter(Boolean).join(', ')}. {stageAmount(r)}
+      </Typography>
+      {r.note && <Typography variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>הערה: {r.note}</Typography>}
+    </Paper>
+  )
+}
+
+function DecisionsPage() {
+  const [data, setData] = useState(null), [filter, setFilter] = useState('all'), [q, setQ] = useState('')
+  useEffect(() => {
+    api('/decisions').then((d) => { setData(d); api('/decisions/seen', { method: 'POST' }) })
+  }, [])
+  if (!data) return <Box sx={{ textAlign: 'center', mt: 6 }}><CircularProgress /></Box>
+  const rows = data.rows.filter((r) => (filter === 'all' || r.decision === filter)
+    && (!q || `${r.project_name} ${r.project_id} ${r.client} ${r.note}`.includes(q)))
+  const newCount = data.rows.filter((r) => r.id > data.seen).length
+  return (
+    <Container maxWidth="md" sx={{ py: 3 }}>
+      <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 2, flexWrap: 'wrap', rowGap: 1 }}>
+        <Typography variant="h5" fontWeight={700}>החלטות והערות</Typography>
+        {newCount > 0 && <Chip color="secondary" label={`${newCount} חדשות מאז הביקור הקודם`} />}
+        <Box  sx={{ flexGrow: 1 }} />
+        <Button variant="outlined" onClick={() => downloadCsv(rows)}>הורדה ל-Excel</Button>
+      </Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+        <ToggleButtonGroup size="small" exclusive value={filter} onChange={(e, v) => v && setFilter(v)}>
+          <ToggleButton value="all">הכל</ToggleButton>
+          <ToggleButton value="submit">להגיש</ToggleButton>
+          <ToggleButton value="defer">לדחות</ToggleButton>
+          <ToggleButton value="hold">לא להגיש</ToggleButton>
+        </ToggleButtonGroup>
+        <TextField size="small" placeholder="חיפוש פרויקט, לקוח או הערה" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
+      </Stack>
+      {!rows.length && <Alert severity="info">עוד אין החלטות. כשניב יסמן חשבון או יכתוב הערה, זה יופיע כאן.</Alert>}
+      <Stack spacing={1.5}>{rows.map((r) => <DecisionRow key={r.id} r={r} isNew={r.id > data.seen} />)}</Stack>
+    </Container>
+  )
+}
+
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר']
+function CalendarPage() {
+  const [rows, setRows] = useState(null)
+  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
+  const [day, setDay] = useState(() => iso(new Date()))
+  useEffect(() => { api('/calendar').then((d) => setRows(d.rows)) }, [])
+  if (!rows) return <Box sx={{ textAlign: 'center', mt: 6 }}><CircularProgress /></Box>
+  const byDay = {}
+  for (const r of rows) (byDay[r.defer_until] ||= []).push(r)
+  const today = iso(new Date())
+  const start = new Date(month); start.setDate(1 - start.getDay()) // weeks start on Sunday
+  const cells = Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d })
+  const shift = (n) => setMonth(new Date(month.getFullYear(), month.getMonth() + n, 1))
+  const overdue = rows.filter((r) => r.defer_until < today)
+  const list = byDay[day] || []
+  return (
+    <Container maxWidth="md" sx={{ py: 3 }}>
+      <Typography variant="h5" fontWeight={700} sx={{ mb: 2 }}>יומן חשבונות שנדחו</Typography>
+      {overdue.length > 0 && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {overdue.length} חשבונות שתאריך הדחייה שלהם כבר עבר ועדיין לא התקבלה עליהם החלטה חדשה.{' '}
+          <Link component="button" onClick={() => setDay('overdue')}>הצגה</Link>
+        </Alert>
+      )}
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+          <IconButton onClick={() => shift(-1)} title="חודש קודם"><ChevronRightIcon /></IconButton>
+          <Typography fontWeight={700} sx={{ flexGrow: 1, textAlign: 'center' }}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Typography>
+          <IconButton onClick={() => shift(1)} title="חודש הבא"><ChevronLeftIcon /></IconButton>
+        </Stack>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+          {['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'].map((w) => <Typography key={w} variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>{w}</Typography>)}
+          {cells.map((d) => {
+            const k = iso(d), n = byDay[k]?.length || 0, inMonth = d.getMonth() === month.getMonth()
+            return (
+              <Button key={k} onClick={() => setDay(k)} variant={k === day ? 'contained' : 'text'} color={n ? 'secondary' : 'inherit'}
+                sx={{ minWidth: 0, height: 56, flexDirection: 'column', opacity: inMonth ? 1 : 0.4,
+                  outline: k === today ? '1px solid' : 'none', outlineColor: 'divider', bgcolor: n && k !== day ? 'rgba(28,114,135,0.08)' : undefined }}>
+                <span>{d.getDate()}</span>
+                {n > 0 && <Typography variant="caption" fontWeight={700}>{n} חשב'</Typography>}
+              </Button>
+            )
+          })}
+        </Box>
+      </Paper>
+      <Typography variant="h6" fontWeight={700} sx={{ mt: 3, mb: 1 }}>
+        {day === 'overdue' ? 'תאריך הדחייה עבר' : `חשבונות לתאריך ${fmtDate(day)}`}
+      </Typography>
+      {!(day === 'overdue' ? overdue : list).length && <Typography color="text.secondary">אין חשבונות שנדחו לתאריך הזה.</Typography>}
+      <Stack spacing={1.5}>{(day === 'overdue' ? overdue : list).map((r) => <DecisionRow key={r.id} r={r} />)}</Stack>
+    </Container>
+  )
+}
+
 // ---------- shell ----------
 export default function App() {
   const [me, setMe] = useState(undefined)
   const route = useHashRoute()
+  const [unseen, setUnseen] = useState(0)
   useEffect(() => { api('/me').then(setMe).catch(() => setMe(null)) }, [])
+  useEffect(() => { if (me) api('/decisions/unseen').then((d) => setUnseen(d.count)).catch(() => {}) }, [me, route])
   if (me === undefined) return null
   if (!me) return <Login onLogin={setMe} />
   const logout = async () => { await api('/logout', { method: 'POST' }); setMe(null) }
@@ -575,6 +708,10 @@ export default function App() {
           <Link href="#" color="inherit" underline="none"><Typography variant="h6" fontWeight={700}>מעקב אבני דרך והגשות</Typography></Link>
           <Box flexGrow={1} />
           <Typography variant="body2" sx={{ mx: 2 }}>{me.displayName}</Typography>
+          <IconButton color="inherit" href="#decisions" title="החלטות והערות">
+            <Badge badgeContent={route === 'decisions' ? 0 : unseen} color="secondary"><ListAltIcon /></Badge>
+          </IconButton>
+          <IconButton color="inherit" href="#calendar" title="יומן חשבונות שנדחו"><CalendarMonthIcon /></IconButton>
           {me.role === 'admin' && <IconButton color="inherit" href="#admin" title="עדכון נתונים והגדרות"><SettingsIcon /></IconButton>}
           <IconButton color="inherit" onClick={logout} title="יציאה"><LogoutIcon /></IconButton>
         </Toolbar>
@@ -584,7 +721,10 @@ export default function App() {
           גרסת תצוגה: שלבים מהדוח של 03/12, שעות וחשבונות מהייצוא של 14/12. אפשר לנסות החלטות, אבל הן לא נשמרות.
         </Alert>
       )}
-      {route === 'admin' && me.role === 'admin' ? <Admin /> : <Board me={me} />}
+      {route === 'admin' && me.role === 'admin' ? <Admin />
+        : route === 'decisions' ? <DecisionsPage />
+        : route === 'calendar' ? <CalendarPage />
+        : <Board me={me} />}
       {projectId && <ProjectDialog id={projectId} me={me} />}
     </>
   )
