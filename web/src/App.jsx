@@ -582,14 +582,18 @@ function downloadCsv(rows) {
   a.click()
 }
 
-function DecisionRow({ r, isNew }) {
+function DecisionRow({ r, isNew, me, onChange }) {
+  const can = me && (me.role === 'admin' || me.role === 'editor')
+  const setStatus = async (status) => { await api(`/decisions/${r.id}/status`, { method: 'POST', body: { status } }); onChange?.() }
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderInlineStart: isNew ? '4px solid' : undefined, borderInlineStartColor: 'secondary.main' }}>
+    <Paper variant="outlined" sx={{ p: 2, opacity: r.status ? 0.6 : 1, borderInlineStart: isNew ? '4px solid' : undefined, borderInlineStartColor: 'secondary.main' }}>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
         <Chip size="small" color={DECISION_COLOR[r.decision]} label={decisionText(r)} />
-        {isNew && <Chip size="small" color="secondary" variant="outlined" label="חדש" />}
+        {r.status === 'done' && <Chip size="small" color="success" variant="outlined" label={`בוצע (${r.status_by}, ${fmtDate(r.status_at)})`} />}
+        {r.status === 'deleted' && <Chip size="small" variant="outlined" label={`נמחק (${r.status_by})`} />}
+        {isNew && !r.status && <Chip size="small" color="secondary" variant="outlined" label="חדש" />}
         {!r.is_latest && <Chip size="small" variant="outlined" label="הוחלף בהחלטה מאוחרת יותר" />}
-        <Box  sx={{ flexGrow: 1 }} />
+        <Box sx={{ flexGrow: 1 }} />
         <Typography variant="caption" color="text.secondary">{fmtDate(r.created_at)}, {r.user_name}</Typography>
       </Stack>
       <Link href={`#project-${encodeURIComponent(r.project_id)}`} underline="hover" color="inherit">
@@ -599,17 +603,30 @@ function DecisionRow({ r, isNew }) {
         {[r.client, r.subcontract, r.stage].filter(Boolean).join(', ')}. {stageAmount(r)}
       </Typography>
       {r.note && <Typography variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>הערה: {r.note}</Typography>}
+      {can && onChange && (
+        <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+          {r.status
+            ? <Button size="small" onClick={() => setStatus(null)}>החזרה לרשימה</Button>
+            : <>
+                <Button size="small" variant="outlined" color="success" onClick={() => setStatus('done')}>בוצע</Button>
+                <Button size="small" color="inherit" onClick={() => setStatus('deleted')}>מחיקה</Button>
+              </>}
+        </Stack>
+      )}
     </Paper>
   )
 }
 
-function DecisionsPage() {
+function DecisionsPage({ me }) {
   const [data, setData] = useState(null), [filter, setFilter] = useState('all'), [q, setQ] = useState('')
+  const [show, setShow] = useState('open')
+  const reload = () => api('/decisions').then(setData)
   useEffect(() => {
     api('/decisions').then((d) => { setData(d); api('/decisions/seen', { method: 'POST' }) })
   }, [])
   if (!data) return <Box sx={{ textAlign: 'center', mt: 6 }}><CircularProgress /></Box>
-  const rows = data.rows.filter((r) => (filter === 'all' || r.decision === filter)
+  const rows = data.rows.filter((r) => (show === 'open' ? !r.status : r.status === show)
+    && (filter === 'all' || r.decision === filter)
     && (!q || `${r.project_name} ${r.project_id} ${r.client} ${r.note}`.includes(q)))
   const newCount = data.rows.filter((r) => r.id > data.seen).length
   return (
@@ -627,18 +644,24 @@ function DecisionsPage() {
           <ToggleButton value="defer">לדחות</ToggleButton>
           <ToggleButton value="hold">לא להגיש</ToggleButton>
         </ToggleButtonGroup>
+        <ToggleButtonGroup size="small" exclusive value={show} onChange={(e, v) => v && setShow(v)}>
+          <ToggleButton value="open">פתוחים</ToggleButton>
+          <ToggleButton value="done">בוצעו</ToggleButton>
+          <ToggleButton value="deleted">נמחקו</ToggleButton>
+        </ToggleButtonGroup>
         <TextField size="small" placeholder="חיפוש פרויקט, לקוח או הערה" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
       </Stack>
-      {!rows.length && <Alert severity="info">עוד אין החלטות. כשניב יסמן חשבון או יכתוב הערה, זה יופיע כאן.</Alert>}
-      <Stack spacing={1.5}>{rows.map((r) => <DecisionRow key={r.id} r={r} isNew={r.id > data.seen} />)}</Stack>
+      {!rows.length && <Alert severity="info">{show === 'open' ? 'אין פריטים פתוחים. כשניב יסמן חשבון או יכתוב הערה, זה יופיע כאן.' : 'אין פריטים כאן.'}</Alert>}
+      <Stack spacing={1.5}>{rows.map((r) => <DecisionRow key={r.id} r={r} isNew={r.id > data.seen} me={me} onChange={reload} />)}</Stack>
     </Container>
   )
 }
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר']
-function CalendarPage() {
+function CalendarPage({ me }) {
   const [rows, setRows] = useState(null)
+  const reload = () => api('/calendar').then((d) => setRows(d.rows))
   const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [day, setDay] = useState(() => iso(new Date()))
   useEffect(() => { api('/calendar').then((d) => setRows(d.rows)) }, [])
@@ -685,7 +708,7 @@ function CalendarPage() {
         {day === 'overdue' ? 'תאריך הדחייה עבר' : `חשבונות לתאריך ${fmtDate(day)}`}
       </Typography>
       {!(day === 'overdue' ? overdue : list).length && <Typography color="text.secondary">אין חשבונות שנדחו לתאריך הזה.</Typography>}
-      <Stack spacing={1.5}>{(day === 'overdue' ? overdue : list).map((r) => <DecisionRow key={r.id} r={r} />)}</Stack>
+      <Stack spacing={1.5}>{(day === 'overdue' ? overdue : list).map((r) => <DecisionRow key={r.id} r={r} me={me} onChange={reload} />)}</Stack>
     </Container>
   )
 }
@@ -722,8 +745,8 @@ export default function App() {
         </Alert>
       )}
       {route === 'admin' && me.role === 'admin' ? <Admin />
-        : route === 'decisions' ? <DecisionsPage />
-        : route === 'calendar' ? <CalendarPage />
+        : route === 'decisions' ? <DecisionsPage me={me} />
+        : route === 'calendar' ? <CalendarPage me={me} />
         : <Board me={me} />}
       {projectId && <ProjectDialog id={projectId} me={me} />}
     </>

@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS sync_log (
 );
 `);
 // Columns added after the first release.
+for (const [c, t] of [['status', 'TEXT'], ['status_by', 'TEXT'], ['status_at', 'TEXT']])
+  if (!db.prepare('PRAGMA table_info(decisions)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE decisions ADD COLUMN ${c} ${t}`);
 if (!db.prepare('PRAGMA table_info(hours)').all().some((c) => c.name === 'h_total')) db.exec('ALTER TABLE hours ADD COLUMN h_total REAL');
 
 const DEFAULT_SETTINGS = {

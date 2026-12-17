@@ -109,7 +109,7 @@ app.get('/api/projects/:id', auth(), (req, res) => {
 });
 
 // ---- Niv's decisions: full log (newest first) and calendar of deferrals ----
-const DECISION_SQL = `SELECT d.id, d.milestone_id, d.decision, d.pct, d.defer_until, d.note, d.user_name, d.created_at,
+const DECISION_SQL = `SELECT d.id, d.milestone_id, d.decision, d.pct, d.defer_until, d.note, d.user_name, d.created_at, d.status, d.status_by, d.status_at,
     m.project_id, m.subcontract, m.name AS stage, m.base_fee, m.stage_pct, m.invoiced_pct, m.is_hourly,
     p.name AS project_name, p.client,
     (SELECT MAX(id) FROM decisions WHERE milestone_id = d.milestone_id) = d.id AS is_latest
@@ -123,6 +123,15 @@ app.get('/api/decisions/unseen', auth(), (req, res) => {
   const seen = db.prepare('SELECT last_id FROM decisions_seen WHERE username=?').get(req.user.username)?.last_id || 0;
   res.json({ count: db.prepare('SELECT COUNT(*) n FROM decisions WHERE id > ? AND user_name != ?').get(seen, req.user.display_name).n });
 });
+// Mark an item done or deleted (hidden), or restore it (status null). Nothing is erased.
+app.post('/api/decisions/:id/status', canEdit, (req, res) => {
+  const st = req.body?.status ?? null;
+  if (![null, 'done', 'deleted'].includes(st)) return res.status(400).json({ error: 'סטטוס לא תקין' });
+  const r = db.prepare("UPDATE decisions SET status=?, status_by=?, status_at=datetime('now') WHERE id=?")
+    .run(st, st ? req.user.display_name : null, Number(req.params.id));
+  if (!r.changes) return res.status(404).json({ error: 'לא נמצא' });
+  res.json({ ok: true });
+});
 app.post('/api/decisions/seen', auth(), (req, res) => {
   const max = db.prepare('SELECT MAX(id) m FROM decisions').get().m || 0;
   db.prepare('INSERT INTO decisions_seen(username,last_id) VALUES (?,?) ON CONFLICT(username) DO UPDATE SET last_id=excluded.last_id').run(req.user.username, max);
@@ -130,7 +139,7 @@ app.post('/api/decisions/seen', auth(), (req, res) => {
 });
 // Milestones whose latest decision is "defer", grouped by the date they were deferred to.
 app.get('/api/calendar', auth(), (req, res) => {
-  const rows = db.prepare(`${DECISION_SQL} WHERE d.decision='defer' ORDER BY d.defer_until, p.name`).all().filter((r) => r.is_latest);
+  const rows = db.prepare(`${DECISION_SQL} WHERE d.decision='defer' AND d.status IS NULL ORDER BY d.defer_until, p.name`).all().filter((r) => r.is_latest);
   res.json({ rows });
 });
 
