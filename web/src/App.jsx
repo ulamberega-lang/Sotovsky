@@ -10,6 +10,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import SettingsIcon from '@mui/icons-material/Settings'
 import LogoutIcon from '@mui/icons-material/Logout'
 import EditNoteIcon from '@mui/icons-material/EditNote'
+import NoteAddIcon from '@mui/icons-material/NoteAddOutlined'
 import CloseIcon from '@mui/icons-material/Close'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
@@ -58,7 +59,14 @@ const STATUS = {
   partial: { label: 'הוגש חלקית', color: 'info' },
   submitted: { label: 'הוגש', color: 'primary' },
 }
-const DECISION = { submit: 'להגיש', hold: 'לא להגיש', defer: 'לדחות' }
+// note / followup are what Niv enters now; submit / hold / defer are older entries, still shown as they were.
+const DECISION = { submit: 'להגיש', hold: 'לא להגיש', defer: 'לדחות', note: 'הערה', followup: 'מעקב' }
+const OLD_KINDS = ['submit', 'hold', 'defer']
+const SORT_OPTIONS = [
+  { value: 'h30', label: 'שעות בחודש האחרון' },
+  { value: 'h90', label: 'שעות ב-3 חודשים' },
+  { value: 'since', label: 'שעות מאז החשבון האחרון' },
+]
 const GROUP = { new: 'פרויקטים חדשים', active: 'פרויקטים פעילים', frozen: 'מוקפאים ולא פעילים' }
 
 // ---------- login ----------
@@ -100,42 +108,30 @@ function Login({ onLogin }) {
 }
 
 // ---------- decision dialog ----------
-function DecisionDialog({ milestone, onClose, onSaved }) {
+// A note from Niv on a milestone or on the whole project, with an optional follow-up date for the calendar.
+function NoteDialog({ milestone, project, onClose, onSaved }) {
   const last = milestone?.decision
-  const [decision, setDecision] = useState(last?.decision || 'submit')
-  const [p, setP] = useState(last?.pct ?? 100)
-  const [until, setUntil] = useState(last?.defer_until || '')
-  const [note, setNote] = useState(last?.note || '')
+  const [note, setNote] = useState(milestone && last?.decision !== 'submit' && last?.decision !== 'hold' ? last?.note || '' : '')
+  const [until, setUntil] = useState(milestone && last?.defer_until > today() ? last.defer_until : '')
   const [err, setErr] = useState('')
-  if (!milestone) return null
+  if (!milestone && !project) return null
   const save = async () => {
     try {
-      await api(`/milestones/${encodeURIComponent(milestone.id)}/decision`, {
-        method: 'POST', body: { decision, pct: p, deferUntil: until, note },
-      })
+      const url = milestone ? `/milestones/${encodeURIComponent(milestone.id)}/decision` : `/projects/${encodeURIComponent(project.id)}/note`
+      await api(url, { method: 'POST', body: { note, followUp: until || null } })
       onSaved()
     } catch (ex) { setErr(ex.message) }
   }
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>החלטה: {milestone.name}</DialogTitle>
+      <DialogTitle>{milestone ? `הערה לאבן דרך: ${milestone.is_hourly ? 'חשבון שעות' : milestone.name}` : `הערה לפרויקט: ${project.name}`}</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" color="text.secondary" mb={2}>{milestone.subcontract}</Typography>
-        <ToggleButtonGroup exclusive fullWidth value={decision} onChange={(e, v) => v && setDecision(v)} sx={{ mb: 2 }}>
-          <ToggleButton value="submit">להגיש</ToggleButton>
-          <ToggleButton value="hold">לא להגיש</ToggleButton>
-          <ToggleButton value="defer">לדחות</ToggleButton>
-        </ToggleButtonGroup>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{milestone ? milestone.subcontract : `פרויקט ${project.id}`}</Typography>
         <Stack spacing={2}>
-          {decision === 'submit' && (
-            <TextField label="אחוז להגשה" type="number" value={p} onChange={(e) => setP(e.target.value)}
-              inputProps={{ min: 0, max: 100 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }} />
-          )}
-          {decision === 'defer' && (
-            <TextField label="לדחות עד" type="date" value={until} onChange={(e) => setUntil(e.target.value)}
-              InputLabelProps={{ shrink: true }} inputProps={{ min: today() }} />
-          )}
-          <TextField label="הערה" multiline minRows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          <TextField label="הערה" multiline minRows={3} autoFocus value={note} onChange={(e) => setNote(e.target.value)} />
+          <TextField label="תאריך מעקב (לא חובה)" type="date" value={until} onChange={(e) => setUntil(e.target.value)}
+            helperText="אם תבחר תאריך, ההערה תופיע ביומן בתאריך הזה"
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: today() } }} />
           {err && <Alert severity="error">{err}</Alert>}
         </Stack>
       </DialogContent>
@@ -202,14 +198,14 @@ function MilestoneLine({ m, canEdit, onDecide }) {
         ) : (
           <Chip size="small" color={st.color} label={m.status === 'partial' ? `${st.label} ${pct(m.invoiced_pct)}` : st.label} />
         )}
-        {m.deferred && <Chip size="small" color="warning" label={`נדחה עד ${fmtDate(d.defer_until)}`} />}
-        {d && !m.deferred && (
+        {m.deferred && <Chip size="small" color="warning" label={`${d.decision === 'defer' ? 'נדחה' : 'מעקב'} עד ${fmtDate(d.defer_until)}`} />}
+        {d && !m.deferred && ['submit', 'hold', 'defer'].includes(d.decision) && (
           <Chip size="small" color={d.decision === 'submit' ? 'success' : 'default'}
             label={`ניב: ${DECISION[d.decision]}${d.decision === 'submit' && d.pct != null ? ` ${d.pct}%` : ''}`} />
         )}
         <Box flexGrow={1} />
         {canEdit && (
-          <Tooltip title="החלטה">
+          <Tooltip title="הערה לאבן הדרך">
             <IconButton size="small" onClick={() => onDecide(m)}><EditNoteIcon /></IconButton>
           </Tooltip>
         )}
@@ -229,8 +225,10 @@ function Board({ me }) {
   const [q, setQ] = useState('')
   const [showFrozen, setShowFrozen] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const [editing, setEditing] = useState(null)
-  const load = useCallback(() => api('/board').then(setData), [])
+  const [editing, setEditing] = useState(null), [noting, setNoting] = useState(null)
+  const [sort, setSort] = useState(() => localStorage.getItem('boardSort') || 'h30')
+  const load = useCallback(() => api(`/board?sort=${sort}`).then(setData), [sort])
+  const changeSort = (v) => { localStorage.setItem('boardSort', v); setSort(v) }
   // A decision made in a project window shows on the list when the window closes.
   useEffect(() => {
     const f = () => { if (!window.location.hash.replace(/^#\/?/, '')) load() }
@@ -261,6 +259,9 @@ function Board({ me }) {
         <TextField size="small" placeholder="חיפוש לפי שם, לקוח או מספר" value={q} onChange={(e) => setQ(e.target.value)}
           sx={{ minWidth: 300, bgcolor: 'white' }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
+        <TextField select size="small" label="סדר לפי" value={sort} onChange={(e) => changeSort(e.target.value)} sx={{ minWidth: 220, bgcolor: 'white' }}>
+          {SORT_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+        </TextField>
         <FormControlLabel control={<Switch checked={showFrozen} onChange={(e) => setShowFrozen(e.target.checked)} />} label="הצג מוקפאים" />
         <FormControlLabel control={<Switch checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />} label="הצג הכל" />
         <Box flexGrow={1} />
@@ -298,20 +299,33 @@ function Board({ me }) {
                         {c.group === 'new' && <Chip size="small" color="secondary" label="חדש" sx={{ height: 20 }} />}
                         {c.group === 'frozen' && <Chip size="small" label="מוקפא" sx={{ height: 20 }} />}
                         {c.openInvoices && <Chip size="small" variant="outlined" color="warning" sx={{ height: 20 }} label={`${c.openInvoices.count} חשבונות פתוחים, ${ils(c.openInvoices.amount)}`} />}
+                        {canEdit && (
+                          <Tooltip title="הערה לפרויקט">
+                            <IconButton size="small" aria-label="הערה לפרויקט" onClick={() => setNoting(c)} sx={{ p: 0.25 }}><NoteAddIcon fontSize="small" /></IconButton>
+                          </Tooltip>
+                        )}
                       </Stack>
                       <Typography variant="caption" color="text.secondary" component="div">פרויקט {c.id}, {c.client}</Typography>
                     </Box>
                     <StatRow compact items={[
                       ['התחלה', fmtDate(c.startDate) || '—'],
                       ['חשבון אחרון', fmtDate(c.lastInvoiceDate) || 'אין'],
-                      since && ['מאז החשבון', since, true],
+                      since && ['מאז החשבון', since, sort === 'since'],
                       ['7 ימים', hrs(c.h7)],
-                      ['30 יום', hrs(c.h30)],
+                      ['30 יום', hrs(c.h30), sort === 'h30'],
+                      c.h90 != null && ['3 חודשים', hrs(c.h90), sort === 'h90'],
                       c.hTotal != null && ['סה"כ שעות', hrs(c.hTotal)],
                     ]} />
                     <FeeGauge compact fee={c.feeTotal} left={c.leftToInvoice} />
                   </Stack>
                 </Box>
+                {c.projectNote && (
+                  <Typography variant="body2" sx={{ px: 1.5, pb: 0.75 }}>
+                    <b>הערה לפרויקט:</b> {c.projectNote.note || ''}
+                    {c.projectNote.defer_until && <Chip size="small" color="warning" sx={{ height: 20, mx: 1 }} label={`מעקב ${fmtDate(c.projectNote.defer_until)}`} />}
+                    <Typography component="span" variant="caption" color="text.secondary"> ({c.projectNote.user_name}, {fmtDate(c.projectNote.created_at)})</Typography>
+                  </Typography>
+                )}
                 <Box sx={{ bgcolor: '#F6F9FA', borderTop: '1px solid', borderColor: 'divider' }}>
                   {c.relevant.length === 0
                     ? <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5 }}>אין אבן דרך להגשה</Typography>
@@ -322,7 +336,8 @@ function Board({ me }) {
           )
         })}
       </Stack>
-      {editing && <DecisionDialog milestone={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {editing && <NoteDialog milestone={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {noting && <NoteDialog project={noting} onClose={() => setNoting(null)} onSaved={() => { setNoting(null); load() }} />}
     </Container>
   )
 }
@@ -339,7 +354,7 @@ function ProjectDialog({ id, me }) {
   )
 }
 function ProjectBody({ id, me }) {
-  const [d, setD] = useState(null), [err, setErr] = useState(''), [editing, setEditing] = useState(null)
+  const [d, setD] = useState(null), [err, setErr] = useState(''), [editing, setEditing] = useState(null), [noting, setNoting] = useState(false)
   const load = useCallback(() => api(`/projects/${encodeURIComponent(id)}`).then(setD).catch((e) => setErr(e.message)), [id])
   useEffect(() => { load() }, [load])
   if (err) return <DialogContent><Alert severity="error">{err}</Alert></DialogContent>
@@ -365,16 +380,33 @@ function ProjectBody({ id, me }) {
           sinceText(d, p.start_date) && ['שעות מאז החשבון', sinceText(d, p.start_date), true],
           ['7 ימים', hrs(d.hours.h7)],
           ['30 יום', hrs(d.hours.h30)],
+          d.h90 != null && ['3 חודשים', hrs(d.h90)],
           ['מתחילת הפרויקט', d.hours.h_total != null ? hrs(d.hours.h_total) : '—'],
         ]} />
         <FeeGauge fee={p.fee_total} left={p.left_to_invoice} />
       </Stack>
+      <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+        <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>הערות לפרויקט</Typography>
+        {canEdit && <Button startIcon={<EditNoteIcon />} onClick={() => setNoting(true)}>הוספת הערה</Button>}
+      </Stack>
+      {d.history.filter((h) => h.project_id && !h.status).length === 0
+        ? <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>אין הערות פתוחות לפרויקט.</Typography>
+        : <Stack spacing={0.75} sx={{ mb: 3 }}>
+            {d.history.filter((h) => h.project_id && !h.status).map((h) => (
+              <Paper key={h.id} variant="outlined" sx={{ p: 1.25 }}>
+                <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{h.note}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {h.user_name}, {fmtDate(h.created_at)}{h.defer_until ? `. מעקב ב-${fmtDate(h.defer_until)}` : ''}
+                </Typography>
+              </Paper>
+            ))}
+          </Stack>}
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>
               <TableCell>תת חוזה</TableCell><TableCell>#</TableCell><TableCell>אבן דרך</TableCell>
-              <TableCell>אחוז / סכום</TableCell><TableCell>הגשה</TableCell><TableCell>החלטת ניב</TableCell><TableCell />
+              <TableCell>אחוז / סכום</TableCell><TableCell>הגשה</TableCell><TableCell>הערת ניב</TableCell><TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
@@ -389,7 +421,7 @@ function ProjectBody({ id, me }) {
                     label={m.status === 'partial' ? `${STATUS[m.status].label} ${pct(m.invoiced_pct)}` : STATUS[m.status].label} />
                 </TableCell>
                 <TableCell>
-                  {m.decision ? `${DECISION[m.decision.decision]}${m.decision.pct != null ? ` ${m.decision.pct}%` : ''}${m.decision.defer_until ? ` עד ${fmtDate(m.decision.defer_until)}` : ''}${m.decision.note ? ` · ${m.decision.note}` : ''}` : (m.mp_note || '')}
+                  {m.decision ? decisionText(m.decision) + (m.decision.note && OLD_KINDS.includes(m.decision.decision) ? `: ${m.decision.note}` : '') : (m.mp_note || '')}
                 </TableCell>
                 <TableCell>{canEdit && m.status !== 'submitted' && <IconButton size="small" onClick={() => setEditing({ ...m })}><EditNoteIcon /></IconButton>}</TableCell>
               </TableRow>
@@ -417,17 +449,18 @@ function ProjectBody({ id, me }) {
         </Table>
       </Paper>
       {d.history.length > 0 && <>
-        <Typography variant="h6" fontWeight={700} mt={4} mb={1}>היסטוריית החלטות</Typography>
+        <Typography variant="h6" fontWeight={700} sx={{ mt: 4, mb: 1 }}>היסטוריית הערות</Typography>
         <Stack spacing={0.5}>
           {d.history.map((h) => (
             <Typography key={h.id} variant="body2">
-              {new Date(h.created_at + 'Z').toLocaleString('he-IL')} · {h.user_name} · {h.milestone_id.split('|').slice(1).join(' / ')} · {DECISION[h.decision]}
-              {h.pct != null ? ` ${h.pct}%` : ''}{h.defer_until ? ` עד ${fmtDate(h.defer_until)}` : ''}{h.note ? ` · ${h.note}` : ''}
+              {new Date(h.created_at + 'Z').toLocaleString('he-IL')} · {h.user_name} · {h.milestone_id ? h.milestone_id.split('|').slice(1).join(' / ') : 'כל הפרויקט'} · {decisionText(h)}
+              {h.note && OLD_KINDS.includes(h.decision) ? ` · ${h.note}` : ''}
             </Typography>
           ))}
         </Stack>
       </>}
-      {editing && <DecisionDialog milestone={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {editing && <NoteDialog milestone={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {noting && <NoteDialog project={{ id: p.id, name: p.name }} onClose={() => setNoting(false)} onSaved={() => { setNoting(false); load() }} />}
     </DialogContent>
     </>
   )
@@ -530,8 +563,6 @@ function Admin() {
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <TextField label="מינימום לחשבון שעות (₪)" type="number" value={settings.hourlyMinAmount} onChange={(e) => setSettings({ ...settings, hourlyMinAmount: e.target.value })} />
           <TextField label="פרויקט חדש: התחיל ב-X חודשים אחרונים" type="number" value={settings.newMonths} onChange={(e) => setSettings({ ...settings, newMonths: e.target.value })} />
-          <TextField label="משקל שעות 7 ימים" type="number" value={settings.weight7} onChange={(e) => setSettings({ ...settings, weight7: e.target.value })} inputProps={{ step: 0.1 }} />
-          <TextField label="משקל שעות 30 יום" type="number" value={settings.weight30} onChange={(e) => setSettings({ ...settings, weight30: e.target.value })} inputProps={{ step: 0.1 }} />
         </Stack>
         <Button variant="contained" sx={{ mt: 2 }} onClick={saveSettings}>שמירת הגדרות</Button>
       </Paper>}
@@ -563,20 +594,24 @@ function Admin() {
 
 // ---------- Niv's decisions: log and calendar ----------
 const decisionText = (r) => r.decision === 'submit' ? `להגיש ${r.pct ?? 100}%`
-  : r.decision === 'defer' ? `לדחות עד ${fmtDate(r.defer_until)}` : 'לא להגיש'
-const DECISION_COLOR = { submit: 'success', hold: 'default', defer: 'warning' }
+  : r.decision === 'defer' ? `לדחות עד ${fmtDate(r.defer_until)}`
+  : r.decision === 'hold' ? 'לא להגיש'
+  : r.decision === 'followup' ? `מעקב ${fmtDate(r.defer_until)}${r.note ? `: ${r.note}` : ''}`
+  : r.note || 'הערה'
+const DECISION_COLOR = { submit: 'success', hold: 'default', defer: 'warning', followup: 'warning', note: 'info' }
+const chipText = (r) => (r.decision === 'followup' ? `מעקב ${fmtDate(r.defer_until)}` : r.decision === 'note' ? 'הערה' : decisionText(r))
 const stageAmount = (r) => (r.is_hourly ? 'לפי שעות' : `${pct(r.stage_pct)} מהחוזה, ${ils(r.base_fee)}`)
 const projectLabel = (r) => `${r.project_name || ''} (${r.project_id || '?'})`
 
 function downloadCsv(rows) {
-  const head = ['תאריך', 'מי', 'פרויקט', 'מספר', 'לקוח', 'תת חוזה', 'שלב', 'סכום השלב', 'החלטה', 'הערה', 'החלטה אחרונה']
+  const head = ['תאריך', 'מי', 'פרויקט', 'מספר', 'לקוח', 'תת חוזה', 'שלב', 'סכום השלב', 'סוג', 'הערה', 'אחרונה']
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
   const lines = rows.map((r) => [fmtDate(r.created_at), r.user_name, r.project_name, r.project_id, r.client, r.subcontract,
-    r.stage, r.is_hourly ? 'לפי שעות' : Math.round(r.base_fee || 0), decisionText(r), r.note, r.is_latest ? 'כן' : 'לא'].map(esc).join(','))
+    r.milestone_id ? r.stage : 'כל הפרויקט', !r.milestone_id ? '' : r.is_hourly ? 'לפי שעות' : Math.round(r.base_fee || 0), chipText(r), r.note, r.is_latest ? 'כן' : 'לא'].map(esc).join(','))
   const blob = new Blob(['\ufeff' + [head.map(esc).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `החלטות-ניב-${new Date().toISOString().slice(0, 10)}.csv`
+  a.download = `הערות-ניב-${new Date().toISOString().slice(0, 10)}.csv`
   a.click()
 }
 
@@ -586,11 +621,12 @@ function DecisionRow({ r, isNew, me, onChange }) {
   return (
     <Paper variant="outlined" sx={{ p: 2, opacity: r.status ? 0.6 : 1, borderInlineStart: isNew ? '4px solid' : undefined, borderInlineStartColor: 'secondary.main' }}>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
-        <Chip size="small" color={DECISION_COLOR[r.decision]} label={decisionText(r)} />
+        <Chip size="small" color={DECISION_COLOR[r.decision] || 'default'} label={chipText(r)} />
+        {!r.milestone_id && <Chip size="small" variant="outlined" label="הערה לפרויקט" />}
         {r.status === 'done' && <Chip size="small" color="success" variant="outlined" label={`בוצע (${r.status_by}, ${fmtDate(r.status_at)})`} />}
         {r.status === 'deleted' && <Chip size="small" variant="outlined" label={`נמחק (${r.status_by})`} />}
         {isNew && !r.status && <Chip size="small" color="secondary" variant="outlined" label="חדש" />}
-        {!r.is_latest && <Chip size="small" variant="outlined" label="הוחלף בהחלטה מאוחרת יותר" />}
+        {!r.is_latest && <Chip size="small" variant="outlined" label="יש הערה מאוחרת יותר" />}
         <Box sx={{ flexGrow: 1 }} />
         <Typography variant="caption" color="text.secondary">{fmtDate(r.created_at)}, {r.user_name}</Typography>
       </Stack>
@@ -598,7 +634,7 @@ function DecisionRow({ r, isNew, me, onChange }) {
         <Typography fontWeight={700} sx={{ mt: 1 }}>{projectLabel(r)}</Typography>
       </Link>
       <Typography variant="body2" color="text.secondary">
-        {[r.client, r.subcontract, r.stage].filter(Boolean).join(', ')}. {stageAmount(r)}
+        {r.milestone_id ? `${[r.client, r.subcontract, r.stage].filter(Boolean).join(', ')}. ${stageAmount(r)}` : [r.client, 'כל הפרויקט'].filter(Boolean).join(', ')}
       </Typography>
       {r.note && <Typography variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>הערה: {r.note}</Typography>}
       {can && onChange && (
@@ -624,7 +660,7 @@ function DecisionsPage({ me }) {
   }, [])
   if (!data) return <Box sx={{ textAlign: 'center', mt: 6 }}><CircularProgress /></Box>
   const rows = data.rows.filter((r) => (show === 'open' ? !r.status : r.status === show)
-    && (filter === 'all' || r.decision === filter)
+    && (filter === 'all' || (filter === 'project' ? !r.milestone_id : filter === 'followup' ? !!r.defer_until : !!r.milestone_id))
     && (!q || `${r.project_name} ${r.project_id} ${r.client} ${r.note}`.includes(q)))
   const newCount = data.rows.filter((r) => r.id > data.seen).length
   return (
@@ -638,9 +674,9 @@ function DecisionsPage({ me }) {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
         <ToggleButtonGroup size="small" exclusive value={filter} onChange={(e, v) => v && setFilter(v)}>
           <ToggleButton value="all">הכל</ToggleButton>
-          <ToggleButton value="submit">להגיש</ToggleButton>
-          <ToggleButton value="defer">לדחות</ToggleButton>
-          <ToggleButton value="hold">לא להגיש</ToggleButton>
+          <ToggleButton value="milestone">אבני דרך</ToggleButton>
+          <ToggleButton value="project">פרויקטים</ToggleButton>
+          <ToggleButton value="followup">עם תאריך מעקב</ToggleButton>
         </ToggleButtonGroup>
         <ToggleButtonGroup size="small" exclusive value={show} onChange={(e, v) => v && setShow(v)}>
           <ToggleButton value="open">פתוחים</ToggleButton>
@@ -649,7 +685,7 @@ function DecisionsPage({ me }) {
         </ToggleButtonGroup>
         <TextField size="small" placeholder="חיפוש פרויקט, לקוח או הערה" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
       </Stack>
-      {!rows.length && <Alert severity="info">{show === 'open' ? 'אין פריטים פתוחים. כשניב יסמן חשבון או יכתוב הערה, זה יופיע כאן.' : 'אין פריטים כאן.'}</Alert>}
+      {!rows.length && <Alert severity="info">{show === 'open' ? 'אין פריטים פתוחים. כשניב יכתוב הערה, היא תופיע כאן.' : 'אין פריטים כאן.'}</Alert>}
       <Stack spacing={1.5}>{rows.map((r) => <DecisionRow key={r.id} r={r} isNew={r.id > data.seen} me={me} onChange={reload} />)}</Stack>
     </Container>
   )
@@ -674,10 +710,10 @@ function CalendarPage({ me }) {
   const list = byDay[day] || []
   return (
     <Container maxWidth="md" sx={{ py: 3 }}>
-      <Typography variant="h5" fontWeight={700} sx={{ mb: 2 }}>יומן חשבונות שנדחו</Typography>
+      <Typography variant="h5" fontWeight={700} sx={{ mb: 2 }}>יומן מעקב</Typography>
       {overdue.length > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          {overdue.length} חשבונות שתאריך הדחייה שלהם כבר עבר ועדיין לא התקבלה עליהם החלטה חדשה.{' '}
+          {overdue.length} פריטים שתאריך המעקב שלהם כבר עבר ועדיין לא סומנו כבוצע.{' '}
           <Link component="button" onClick={() => setDay('overdue')}>הצגה</Link>
         </Alert>
       )}
@@ -696,16 +732,16 @@ function CalendarPage({ me }) {
                 sx={{ minWidth: 0, height: 56, flexDirection: 'column', opacity: inMonth ? 1 : 0.4,
                   outline: k === today ? '1px solid' : 'none', outlineColor: 'divider', bgcolor: n && k !== day ? 'rgba(28,114,135,0.08)' : undefined }}>
                 <span>{d.getDate()}</span>
-                {n > 0 && <Typography variant="caption" fontWeight={700}>{n} חשב'</Typography>}
+                {n > 0 && <Typography variant="caption" fontWeight={700}>{n}</Typography>}
               </Button>
             )
           })}
         </Box>
       </Paper>
       <Typography variant="h6" fontWeight={700} sx={{ mt: 3, mb: 1 }}>
-        {day === 'overdue' ? 'תאריך הדחייה עבר' : `חשבונות לתאריך ${fmtDate(day)}`}
+        {day === 'overdue' ? 'תאריך המעקב עבר' : `מעקב לתאריך ${fmtDate(day)}`}
       </Typography>
-      {!(day === 'overdue' ? overdue : list).length && <Typography color="text.secondary">אין חשבונות שנדחו לתאריך הזה.</Typography>}
+      {!(day === 'overdue' ? overdue : list).length && <Typography color="text.secondary">אין פריטים לתאריך הזה.</Typography>}
       <Stack spacing={1.5}>{(day === 'overdue' ? overdue : list).map((r) => <DecisionRow key={r.id} r={r} me={me} onChange={reload} />)}</Stack>
     </Container>
   )
@@ -732,7 +768,7 @@ export default function App() {
           <IconButton color="inherit" href="#decisions" title="החלטות והערות">
             <Badge badgeContent={route === 'decisions' ? 0 : unseen} color="secondary"><ListAltIcon /></Badge>
           </IconButton>
-          <IconButton color="inherit" href="#calendar" title="יומן חשבונות שנדחו"><CalendarMonthIcon /></IconButton>
+          <IconButton color="inherit" href="#calendar" title="יומן מעקב"><CalendarMonthIcon /></IconButton>
           {me.role === 'admin' && <IconButton color="inherit" href="#admin" title="עדכון נתונים והגדרות"><SettingsIcon /></IconButton>}
           <IconButton color="inherit" onClick={logout} title="יציאה"><LogoutIcon /></IconButton>
         </Toolbar>

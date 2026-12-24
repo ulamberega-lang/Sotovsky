@@ -5,7 +5,7 @@ const DONE = 0.999; // invoiced_pct at or above this counts as fully submitted
 
 function latestDecisions() {
   const rows = db.prepare(`SELECT d.* FROM decisions d
-    JOIN (SELECT milestone_id, MAX(id) mid FROM decisions GROUP BY milestone_id) x ON x.mid=d.id`).all();
+    JOIN (SELECT milestone_id, MAX(id) mid FROM decisions WHERE milestone_id IS NOT NULL GROUP BY milestone_id) x ON x.mid=d.id`).all();
   return new Map(rows.map((r) => [r.milestone_id, r]));
 }
 
@@ -34,7 +34,15 @@ function lastInvoiceInfo() {
   };
 }
 
-function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
+// Priority measures the user can sort by.
+const SORTS = {
+  h30: (c) => c.h30 || 0,
+  h90: (c) => c.h90 || 0,
+  since: (c) => c.hoursSinceInvoice || 0,
+};
+
+function buildBoard({ today = new Date().toISOString().slice(0, 10), sort = 'h30' } = {}) {
+  const measure = SORTS[sort] || SORTS.h30;
   const s = getSettings();
   const projects = db.prepare('SELECT * FROM projects').all();
   const ms = db.prepare('SELECT * FROM milestones WHERE present=1 ORDER BY project_id, subcontract, seq').all();
@@ -44,6 +52,14 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
   const openInv = new Map(inv.map((r) => [r.project_id, r]));
   const dec = latestDecisions();
   const lastInv = lastInvoiceInfo();
+  // Hours in the last 3 months (90 days, today included), from the daily hours file.
+  const from90 = new Date(today); from90.setDate(from90.getDate() - 89);
+  const h90 = new Map(db.prepare('SELECT project_id, SUM(hours) h FROM hours_daily WHERE day >= ? GROUP BY project_id')
+    .all(from90.toISOString().slice(0, 10)).map((r) => [r.project_id, r.h]));
+  const hasDaily = !!db.prepare('SELECT 1 FROM hours_daily LIMIT 1').get();
+  // Latest open project-level note per project.
+  const pnotes = new Map(db.prepare(`SELECT d.* FROM decisions d JOIN (SELECT project_id, MAX(id) mid FROM decisions
+    WHERE project_id IS NOT NULL AND status IS NULL GROUP BY project_id) x ON x.mid=d.id`).all().map((r) => [r.project_id, r]));
 
   const msByProject = new Map();
   for (const m of ms) {
@@ -69,7 +85,7 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
       const m = arr.find((x) => (x.invoiced_pct || 0) < DONE);
       if (!m) continue;
       const d = dec.get(m.id) || null;
-      const deferred = d && d.decision === 'defer' && d.defer_until && d.defer_until > today;
+      const deferred = d && d.decision !== 'submit' && d.defer_until && d.defer_until > today;
       const remainingAmount = (m.base_fee || 0) * (1 - (m.invoiced_pct || 0));
       relevant.push({
         ...m,
@@ -103,7 +119,7 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
     cards.push({
       id: p.id, name: p.name, client: p.client, responsible: p.responsible,
       startDate: p.start_date, frozen: !!p.frozen, active: !!p.active,
-      h7: h.h7, h30: h.h30, hTotal: h.h_total ?? null, score, group, isNew, allDone, allDeferred,
+      h7: h.h7, h30: h.h30, h90: hasDaily ? (h90.get(p.id) || 0) : null, projectNote: pnotes.get(p.id) || null, hTotal: h.h_total ?? null, score, group, isNew, allDone, allDeferred,
       relevant,
       openInvoices: oi ? { count: oi.n, amount: oi.amt - (oi.recv || 0) } : null,
       feeTotal: p.fee_total, leftToInvoice: p.left_to_invoice,
@@ -114,13 +130,12 @@ function buildBoard({ today = new Date().toISOString().slice(0, 10) } = {}) {
   const rank = (c) => {
     if (c.group === 'new') return 0;
     if (c.group === 'frozen') return 3;
-    return c.allDeferred || c.h30 === 0 ? 2 : 1;
+    return c.allDeferred || measure(c) === 0 ? 2 : 1;
   };
   cards.sort((a, b) => {
     const ra = rank(a), rb = rank(b);
     if (ra !== rb) return ra - rb;
-    if (ra === 0) return String(b.startDate || '').localeCompare(String(a.startDate || ''));
-    return b.score - a.score;
+    return measure(b) - measure(a) || String(b.startDate || '').localeCompare(String(a.startDate || ''));
   });
   return cards;
 }
@@ -131,12 +146,14 @@ function projectDetail(id) {
   const ms = db.prepare('SELECT * FROM milestones WHERE project_id=? AND present=1 ORDER BY subcontract, seq').all(id);
   const h = db.prepare('SELECT * FROM hours WHERE project_id=?').get(id) || { h7: 0, h30: 0 };
   const invoices = db.prepare('SELECT * FROM invoices WHERE project_id=? ORDER BY submitted_at DESC').all(id);
-  const history = db.prepare(`SELECT * FROM decisions WHERE milestone_id IN (SELECT id FROM milestones WHERE project_id=?) ORDER BY id DESC`).all(id);
+  const history = db.prepare(`SELECT * FROM decisions WHERE project_id=? OR milestone_id IN (SELECT id FROM milestones WHERE project_id=?) ORDER BY id DESC`).all(id, id);
   const latest = latestDecisions();
   const firstOpen = new Map();
   for (const m of ms) if ((m.invoiced_pct || 0) < DONE && !firstOpen.has(m.subcontract)) firstOpen.set(m.subcontract, m.id);
   return {
     project: p, hours: h, invoices, history, ...lastInvoiceInfo()(id),
+    h90: db.prepare('SELECT 1 FROM hours_daily LIMIT 1').get()
+      ? db.prepare("SELECT COALESCE(SUM(hours),0) h FROM hours_daily WHERE project_id=? AND day >= date('now','-89 days')").get(id).h : null,
     milestones: ms.map((m) => ({
       ...m, status: submitStatus(m), decision: latest.get(m.id) || null,
       relevant: firstOpen.get(m.subcontract) === m.id,
@@ -145,4 +162,4 @@ function projectDetail(id) {
   };
 }
 
-module.exports = { buildBoard, projectDetail };
+module.exports = { buildBoard, projectDetail, SORTS };

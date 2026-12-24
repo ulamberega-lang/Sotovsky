@@ -99,7 +99,7 @@ app.get('/api/me', auth(), (req, res) =>
 
 app.get('/api/board', auth(), (req, res) => {
   const last = db.prepare('SELECT * FROM sync_log ORDER BY id DESC LIMIT 12').all();
-  res.json({ cards: buildBoard(), settings: getSettings(), lastImports: last });
+  res.json({ cards: buildBoard({ sort: String(req.query.sort || 'h30') }), settings: getSettings(), lastImports: last });
 });
 
 app.get('/api/projects/:id', auth(), (req, res) => {
@@ -110,10 +110,10 @@ app.get('/api/projects/:id', auth(), (req, res) => {
 
 // ---- Niv's decisions: full log (newest first) and calendar of deferrals ----
 const DECISION_SQL = `SELECT d.id, d.milestone_id, d.decision, d.pct, d.defer_until, d.note, d.user_name, d.created_at, d.status, d.status_by, d.status_at,
-    m.project_id, m.subcontract, m.name AS stage, m.base_fee, m.stage_pct, m.invoiced_pct, m.is_hourly,
+    COALESCE(d.project_id, m.project_id) AS project_id, m.subcontract, m.name AS stage, m.base_fee, m.stage_pct, m.invoiced_pct, m.is_hourly,
     p.name AS project_name, p.client,
-    (SELECT MAX(id) FROM decisions WHERE milestone_id = d.milestone_id) = d.id AS is_latest
-  FROM decisions d LEFT JOIN milestones m ON m.id = d.milestone_id LEFT JOIN projects p ON p.id = m.project_id`;
+    CASE WHEN d.milestone_id IS NULL THEN 1 ELSE (SELECT MAX(id) FROM decisions WHERE milestone_id = d.milestone_id) = d.id END AS is_latest
+  FROM decisions d LEFT JOIN milestones m ON m.id = d.milestone_id LEFT JOIN projects p ON p.id = COALESCE(d.project_id, m.project_id)`;
 app.get('/api/decisions', auth(), (req, res) => {
   const rows = db.prepare(`${DECISION_SQL} ORDER BY d.id DESC LIMIT 2000`).all();
   const seen = db.prepare('SELECT last_id FROM decisions_seen WHERE username=?').get(req.user.username)?.last_id || 0;
@@ -137,22 +137,36 @@ app.post('/api/decisions/seen', auth(), (req, res) => {
   db.prepare('INSERT INTO decisions_seen(username,last_id) VALUES (?,?) ON CONFLICT(username) DO UPDATE SET last_id=excluded.last_id').run(req.user.username, max);
   res.json({ ok: true });
 });
-// Milestones whose latest decision is "defer", grouped by the date they were deferred to.
+// Open notes with a follow-up date (and old "defer" decisions), by date. For a milestone only its latest note counts.
 app.get('/api/calendar', auth(), (req, res) => {
-  const rows = db.prepare(`${DECISION_SQL} WHERE d.decision='defer' AND d.status IS NULL ORDER BY d.defer_until, p.name`).all().filter((r) => r.is_latest);
+  const rows = db.prepare(`${DECISION_SQL} WHERE d.defer_until IS NOT NULL AND d.status IS NULL ORDER BY d.defer_until, p.name`).all().filter((r) => r.is_latest);
   res.json({ rows });
 });
 
+// A note from Niv, with an optional follow-up date that puts it on the calendar.
+// Older entries (submit / hold / defer) stay as they were and are still shown.
+function noteBody(req, res) {
+  const { note, followUp } = req.body || {};
+  const text = String(note || '').trim().slice(0, 2000);
+  const date = followUp ? String(followUp) : null;
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) { res.status(400).json({ error: 'תאריך מעקב לא תקין' }); return null; }
+  if (!text && !date) { res.status(400).json({ error: 'צריך לכתוב הערה או לבחור תאריך מעקב' }); return null; }
+  return { text: text || null, date, kind: date ? 'followup' : 'note' };
+}
 app.post('/api/milestones/:id/decision', canEdit, (req, res) => {
   const ms = db.prepare('SELECT id FROM milestones WHERE id=?').get(req.params.id);
   if (!ms) return res.status(404).json({ error: 'אבן דרך לא נמצאה' });
-  const { decision, pct, deferUntil, note } = req.body || {};
-  if (!['submit', 'hold', 'defer'].includes(decision)) return res.status(400).json({ error: 'החלטה לא תקינה' });
-  const p = decision === 'submit' ? Number(pct) : null;
-  if (decision === 'submit' && !(p >= 0 && p <= 100)) return res.status(400).json({ error: 'אחוז חייב להיות בין 0 ל-100' });
-  if (decision === 'defer' && !/^\d{4}-\d{2}-\d{2}$/.test(String(deferUntil || ''))) return res.status(400).json({ error: 'חסר תאריך דחייה' });
-  db.prepare('INSERT INTO decisions(milestone_id,decision,pct,defer_until,note,user_name) VALUES (?,?,?,?,?,?)')
-    .run(ms.id, decision, p, decision === 'defer' ? deferUntil : null, String(note || '').slice(0, 2000) || null, req.user.display_name);
+  const b = noteBody(req, res); if (!b) return;
+  db.prepare('INSERT INTO decisions(milestone_id,decision,defer_until,note,user_name) VALUES (?,?,?,?,?)')
+    .run(ms.id, b.kind, b.date, b.text, req.user.display_name);
+  res.json({ ok: true });
+});
+app.post('/api/projects/:id/note', canEdit, (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id=?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: 'פרויקט לא נמצא' });
+  const b = noteBody(req, res); if (!b) return;
+  db.prepare('INSERT INTO decisions(project_id,decision,defer_until,note,user_name) VALUES (?,?,?,?,?)')
+    .run(p.id, b.kind, b.date, b.text, req.user.display_name);
   res.json({ ok: true });
 });
 

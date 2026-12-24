@@ -46,10 +46,11 @@ CREATE TABLE IF NOT EXISTS invoices (
 );
 CREATE TABLE IF NOT EXISTS decisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  milestone_id TEXT NOT NULL,
-  decision TEXT CHECK (decision IN ('submit','hold','defer')),
+  milestone_id TEXT, project_id TEXT,
+  decision TEXT,
   pct REAL, defer_until TEXT, note TEXT,
-  user_name TEXT, created_at TEXT DEFAULT (datetime('now'))
+  user_name TEXT, created_at TEXT DEFAULT (datetime('now')),
+  status TEXT, status_by TEXT, status_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_dec_ms ON decisions(milestone_id, id);
 CREATE TABLE IF NOT EXISTS users (
@@ -67,6 +68,20 @@ CREATE TABLE IF NOT EXISTS sync_log (
 // Columns added after the first release.
 for (const [c, t] of [['status', 'TEXT'], ['status_by', 'TEXT'], ['status_at', 'TEXT']])
   if (!db.prepare('PRAGMA table_info(decisions)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE decisions ADD COLUMN ${c} ${t}`);
+// Decisions became notes with an optional follow-up date, on a milestone or on a whole project
+// (project_id set, milestone_id null). Rebuild the old table without its CHECK and NOT NULL, keeping every row.
+if (!db.prepare('PRAGMA table_info(decisions)').all().some((x) => x.name === 'project_id')) {
+  db.exec(`BEGIN;
+    CREATE TABLE decisions_new (id INTEGER PRIMARY KEY AUTOINCREMENT, milestone_id TEXT, project_id TEXT, decision TEXT,
+      pct REAL, defer_until TEXT, note TEXT, user_name TEXT, created_at TEXT DEFAULT (datetime('now')),
+      status TEXT, status_by TEXT, status_at TEXT);
+    INSERT INTO decisions_new (id, milestone_id, decision, pct, defer_until, note, user_name, created_at, status, status_by, status_at)
+      SELECT id, milestone_id, decision, pct, defer_until, note, user_name, created_at, status, status_by, status_at FROM decisions;
+    DROP TABLE decisions; ALTER TABLE decisions_new RENAME TO decisions;
+    CREATE INDEX IF NOT EXISTS ix_dec_ms ON decisions(milestone_id, id);
+    COMMIT;`);
+}
+db.exec('CREATE INDEX IF NOT EXISTS ix_dec_pr ON decisions(project_id, id)');
 if (!db.prepare('PRAGMA table_info(hours)').all().some((c) => c.name === 'h_total')) db.exec('ALTER TABLE hours ADD COLUMN h_total REAL');
 
 const DEFAULT_SETTINGS = {
